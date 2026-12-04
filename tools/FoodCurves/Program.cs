@@ -45,7 +45,7 @@ var w = new SupplyWorld(nodes, cfg) { RngSeed = seed * 0x9E3779B97F4A7C15UL + 1 
 w.Roads = RoadBuilder.Build(pop, w);
 w.IsHostile = (a, b) => a != b && ((a == "The Holy Nation" && b is "Shek Kingdom" or "United Cities")
                                 || (b == "The Holy Nation" && a is "Shek Kingdom" or "United Cities"));
-ApplyFix(w, fix, pop, specs, Arg("--farm") is { } fa ? double.Parse(fa) : 1.6, Arg("--shop") is { } sa ? double.Parse(sa) : 0.8,
+ApplyFix(w, fix, pop, specs, names, Arg("--farm") is { } fa ? double.Parse(fa) : 1.6, Arg("--shop") is { } sa ? double.Parse(sa) : 0.8,
     Arg("--budget") is { } bu ? double.Parse(bu) : 0.977);
 string FactionName(string id) => pop.Db.Find(id)?.Name is { Length: > 0 } fn ? fn : id;
 w.Seed();
@@ -207,10 +207,10 @@ string? Arg(string name)
     return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 }
 
-static void ApplyFix(SupplyWorld w, string fix, PopulationData pop, IReadOnlyList<PlaceSpec> specs, double farm, double shop, double budget)
+static void ApplyFix(SupplyWorld w, string fix, PopulationData pop, IReadOnlyList<PlaceSpec> specs, IReadOnlyDictionary<string, string> names, double farm, double shop, double budget)
 {
     if (fix == "none") return;
-    if (fix is not ("people" or "people+market" or "people+handmade")) throw new ArgumentException($"unknown fix '{fix}'");
+    if (fix is not ("people" or "people+market" or "people+handmade" or "people+mazal")) throw new ArgumentException($"unknown fix '{fix}'");
     int changed = 0;
     double before = 0, after = 0;
     foreach (var site in pop.Sites)
@@ -226,6 +226,7 @@ static void ApplyFix(SupplyWorld w, string fix, PopulationData pop, IReadOnlyLis
 
     Console.WriteLine($"  fix people: {changed} places recounted by the game's own rules; people {before:F0} -> {after:F0}");
     if (fix == "people+handmade") { Handmade(w, pop, budget); return; }
+    if (fix == "people+mazal") { MazalPlaces(w, names, budget); return; }
     if (fix != "people+market") return;
 
     // market: a farming place grows farm x its own need a day (at least the old flat rate), split over its farm lines; a place with a food
@@ -291,6 +292,43 @@ static void Handmade(SupplyWorld w, PopulationData pop, double budget)
     }
 
     Console.WriteLine($"  fix handmade: {used.Count} deposits of {deposits} placed, {each:F1} food a day each ({budget:F3} x the world's need {need:F1}): {string.Join("; ", log)}");
+}
+
+// Seeding B2: the food deposits exactly where the shared map places them (its Deposits rings, read off the page on 2026-12-04 with one
+// good selected at a time; the page gives no yields, so every deposit makes the same, budget x the world's need in all). By place name,
+// with how many places of that name carry a ring: every one of our places of that name must be found, or the run stops.
+static void MazalPlaces(SupplyWorld w, IReadOnlyDictionary<string, string> names, double budget)
+{
+    (string Name, Good[] Lines, int Count)[] plan =
+    [
+        ("Holy Farm", [Good.Grain], 6), ("Bad Teeth", [Good.Grain], 1),                                  // Holy Nation
+        ("Farming Village", [Good.Grain], 1), ("Clownsteady", [Good.Grain], 1),                         // United Cities
+        ("Slave Farm", [Good.Grain], 1), ("Slave Farm South", [Good.Grain], 1),                         // Slave Traders
+        ("Squin", [Good.Grain], 1),                                                                     // Shek Kingdom
+        ("Swamp Village", [Good.Rice], 2), ("Mud Town", [Good.Rice], 1), ("Shark", [Good.Rice], 1),     // Swampers: riceweed
+        ("Hive Village", [Good.Fruit, Good.Cactus], 8), ("Distant Hive Village", [Good.Fruit, Good.Cactus], 2),   // Western Hive
+        ("Catun", [Good.Fruit, Good.Cactus], 1),                                                        // United Cities
+        ("Cannibal Capital", [Good.Meat], 1), ("Cannibal Village", [Good.Meat], 5), ("First Village", [Good.Meat], 1),   // Cannibals
+    ];
+    foreach (var n in w.Nodes) foreach (var g in Goods.Food) n.Make[(int)g] = 0;
+    double need = w.Nodes.Where(n => !n.Holder.Fauna && n.Kind != PlaceKind.Lair).Sum(w.FoodNeed);
+    int deposits = plan.Sum(p => p.Count);
+    double each = budget * need / deposits;
+    var log = new List<string>();
+    int placed = 0;
+    foreach (var (name, lines, count) in plan)
+    {
+        var found = w.Nodes.Where(n => names.TryGetValue(n.Id, out var nm) && nm == name && !n.Holder.Fauna && n.Kind != PlaceKind.Lair).ToList();
+        if (found.Count != count) log.Add($"{name}: ring count {count}, our places {found.Count}");
+        foreach (var n in found.Take(count))
+        {
+            foreach (var g in lines) n.Make[(int)g] = each / lines.Length / n.Holder.FoodMult;
+            placed++;
+        }
+    }
+
+    Console.WriteLine($"  fix mazal: {placed} of {deposits} deposits placed, {each:F1} food a day each ({budget:F3} x the world's need {need:F1})"
+        + (log.Count > 0 ? "; MISMATCH: " + string.Join("; ", log) : "; every name matched its ring count"));
 }
 
 // The people a town spawns, by the engine's rules (Meitou.Data ResidentHomes.Entries, PopulationSystem.BarEntries / BarCount,

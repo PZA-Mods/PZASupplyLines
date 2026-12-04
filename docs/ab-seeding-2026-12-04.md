@@ -63,9 +63,44 @@ Cannibals 1 / 0%, Western Hive 0 / 0%, Swampers 0 / 1%, Southern Hive 61 / 97%, 
 - **The Shek go opposite ways.** In A they are 44% short, because nothing their culture eats grows near them. In B their grain deposit
   feeds them (1%).
 
+## B2: the map's own deposit placements
+B above used our pick of places. B2 puts the 34 food deposits exactly where the map's Deposits rings are (read with one good selected at
+a time). Every name matched our places with the same count:
+- **Grain:** 6 Holy Farms and Bad Teeth; Farming Village (by Brink) and Clownsteady; Slave Farm and Slave Farm South; Squin; 2 Swamp
+  Villages, Mud Town and Shark (riceweed).
+- **Produce:** 8 Hive Villages, 2 Distant Hive Villages and Catun.
+- **Meat:** Cannibal Capital, 5 Cannibal Villages and First Village.
+
+The map gives no yields, so every deposit makes the same amount. B2 uses the same total as A, and B2+ uses 120% of need.
+
+"On their last legs" counts places at least 85% short on every day from 60 to 90.
+
+| | **A** | **B2** | B2+ | B (our pick) |
+|---|---|---|---|---|
+| shortage, days 30-90 | 17.4% | 34.5% | 30.3% | 28.9% |
+| change over days 60-90 | -0.2 | -0.3 | +0.6 | +0.2 |
+| on their last legs (share of all eating) | 22 (14.7%) | 45 (20.0%) | 43 (18.7%) | 46 (22.0%) |
+| places mostly fed / 50% or more short / always empty | 154 / 26 / 17 | 107 / 67 / 37 | 114 / 61 / 36 | 107 / 60 / 39 |
+| day-to-day swing / places crossing 50% short | 2.3% / 8 | 4.1% / 20 | 3.6% / 27 | 4.7% / 31 |
+| famines in 60 days | 486 | 1,231 | 1,073 | 1,103 |
+| food caravans arriving a day (food moved) | 23.5 (114) | 29.3 (347) | 27.2 (376) | 30.1 (354) |
+| caravan raids a day | 1.9 | 1.7 | 1.5 | 1.8 |
+
+Shortage by holder, B2: Holy Nation 2%, United Cities 51%, Slave Traders 36%, Shek Kingdom 0%, Tech Hunters 27%, Cannibals 0%,
+Western Hive 0%, Swampers 0%, Southern Hive 88%, Second Empire 67%, Reavers 98%.
+
+Here is how B2 reads against the map's own aim of a 15-30% gap without places permanently on their last legs:
+- **The gap:** 34.5% at the same food total, 30.3% with 20% more food. A sits at 17.4%.
+- **Places on their last legs:** about 45 at day 90 in B2 and 43 with more food, against 22 in A. In both setups they are mostly remote
+  posts, camps and fauna-side places: the Ashland Domes, Police Barracks, Skinhouse, Reaver Camps, Crab Town, Cat-Lon's Exile.
+- **The United Cities:** B2 adds the United Cities' far towns and Black Scratch. The United Cities sit at 51% short because their
+  deposits (Farming Village, Clownsteady, Catun) are far from Stoat, Heft and Sho-Battai.
+- **Stability:** B2 holds steady; nothing drains away or piles up.
+
 ## Limits
 - **Food only:** materials, iron, arms and contraband are the same in A and B.
-- **B is an approximation:** a guess at the Draft 18 shape from its counts, not a real seeding table.
+- **B is an approximation:** a guess at the Draft 18 shape from its counts, not a real seeding table. B2 uses the map's placements but
+  not its yields (the map has none).
 - **Scale:** one map, 90 days, three seeds.
 - **Maths check:** for every place nothing else touched (no caravan, raid or war draw), the run matches the closed form
   stock(t) = target + (made − eaten) × t to within 3e-14.
