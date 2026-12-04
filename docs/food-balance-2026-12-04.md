@@ -47,15 +47,6 @@ Alone this still leaves the world at 23% of its need: towns still empty, by day 
 A Base makes a flat 3 a day and a Resource 2.5 x weight, and only where a farm building stands (26 places); shop lists stopped counting at
 Layer 2 ("towns without farms rely on caravans"). Caravans cannot fix a world-wide deficit: they only move food.
 
-## Where production comes from: the shared seeding design leads (2026-12-04)
-
-The resource seeding for the shared economy is designed from scratch by its author (Mazal), for a deliberate amount of imbalance, with
-lore flavour (which foods are common where). Town building layouts are to be changed to match the seeding later, not the other way
-round. So the "market" fix below, which grows food where farm buildings stand today, is only a stand-in for the test. The production side of
-the fix is: **each place makes what the seeding table gives it** (read from the table, keyed `town:<InstanceId>`), and FoodCurves runs that
-table through this core to tune the imbalance. A second tool lists the towns whose placed buildings disagree with the table, so the layout
-edits can be planned. The people recount (cause 1) still stands: it is the consumption side, and comes from the game's spawn rules.
-
 ## Proposed fix (tried here, not built into the mod)
 
 1. **people**: count people by the game's rules above (a bug fix; also the treasury, wages and the Composer's beats use these numbers).
