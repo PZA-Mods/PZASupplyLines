@@ -20,6 +20,7 @@ int days = args.Length > 0 && int.TryParse(args[0], out int d) ? Math.Clamp(d, 1
 bool warDraw = args.Contains("--war-draw");
 string fix = Arg("--fix") ?? "none";
 string? csv = Arg("--csv");
+ulong seed = Arg("--seed") is { } sd ? ulong.Parse(sd) : 1;
 
 var install = FindKenshi() ?? throw new InvalidOperationException("Kenshi install not found (set PZA_KENSHI).");
 var db = GameDatabase.Load(LoadOrder.BaseGame(install));
@@ -40,11 +41,13 @@ if (Arg("--spec") is { } want)
 
 var nodes = PlaceBuilder.BuildNodes(specs);
 var cfg = new SupplyConfig();
-var w = new SupplyWorld(nodes, cfg) { RngSeed = 0x9E3779B97F4A7C15UL + 1 };
+var w = new SupplyWorld(nodes, cfg) { RngSeed = seed * 0x9E3779B97F4A7C15UL + 1 };
 w.Roads = RoadBuilder.Build(pop, w);
 w.IsHostile = (a, b) => a != b && ((a == "The Holy Nation" && b is "Shek Kingdom" or "United Cities")
                                 || (b == "The Holy Nation" && a is "Shek Kingdom" or "United Cities"));
-ApplyFix(w, fix, pop, specs, Arg("--farm") is { } fa ? double.Parse(fa) : 1.6, Arg("--shop") is { } sa ? double.Parse(sa) : 0.8);
+ApplyFix(w, fix, pop, specs, Arg("--farm") is { } fa ? double.Parse(fa) : 1.6, Arg("--shop") is { } sa ? double.Parse(sa) : 0.8,
+    Arg("--budget") is { } bu ? double.Parse(bu) : 0.977);
+string FactionName(string id) => pop.Db.Find(id)?.Name is { Length: > 0 } fn ? fn : id;
 w.Seed();
 
 string Name(Node n) => names.TryGetValue(n.Id, out var nm) ? nm : n.Id;
@@ -74,9 +77,10 @@ var imported = new Dictionary<string, double>();
 var exported = new HashSet<string>(StringComparer.Ordinal);
 var touched = new HashSet<string>(StringComparer.Ordinal);
 long lastSeq = 0;
-var rng = new Random(7);
+var rng = new Random(7 + (int)seed);
 double warFood = 0, warArms = 0;
-int maxCaravans = 0;
+int maxCaravans = 0, foodArrivals = 0, otherArrivals = 0, raids = 0, famines = 0;
+double foodUnits = 0, caravanHours = 0;
 for (int h = 1; h <= days * 24; h++)
 {
     if (warDraw && h % 4 == 0)
@@ -108,11 +112,18 @@ for (int h = 1; h <= days * 24; h++)
         if (e.Seq <= lastSeq) continue;
         lastSeq = e.Seq;
         if (e.Key == "caravan_arrived" && e.GoodKey.StartsWith("food", StringComparison.Ordinal))
+        {
             imported[e.Node] = imported.GetValueOrDefault(e.Node) + e.Amount;
+            if (h > 24 * 30) { foodArrivals++; foodUnits += e.Amount; }
+        }
+        else if (e.Key == "caravan_arrived" && h > 24 * 30) otherArrivals++;
+        else if (e.Key == "caravan_raided" && h > 24 * 30) raids++;
+        else if (e.Key == "famine" && h > 24 * 30) famines++;
     }
 
     if (h % 24 == 0)
         foreach (var n in eaters) curve[n.Id][h / 24] = w.Shortage(n, "food");
+    if (h > 24 * 30) caravanHours += w.Caravans.Count(c => !c.Smuggler);
 }
 
 int[] marks = [0, 1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 90, 120, 180, 365];
@@ -123,6 +134,29 @@ Console.WriteLine("  places short of food (of " + eaters.Count + "):");
 Console.WriteLine("    day   " + string.Join("", marks.Select(m => $"{m,6}")));
 foreach (var (label, lo) in new[] { (">=10%", 0.10), (">=50%", 0.50), (">=85% (famine)", 0.85), ("100% (empty)", 0.999999) })
     Console.WriteLine($"    {label,-15}" + string.Join("", marks.Select(m => $"{eaters.Count(n => curve[n.Id][m] >= lo),6}")));
+
+// A/B summary over days 30..days (after the first month's settling): level, spread, drift, churn, trade
+{
+    int from = Math.Min(30, days), span = days - from + 1;
+    double Mean(Node n) { double m = 0; for (int t = from; t <= days; t++) m += curve[n.Id][t]; return m / span; }
+    double Sd(Node n) { double m = Mean(n), v = 0; for (int t = from; t <= days; t++) v += (curve[n.Id][t] - m) * (curve[n.Id][t] - m); return Math.Sqrt(v / span); }
+    int Flips(Node n) { int f = 0; for (int t = from + 1; t <= days; t++) if ((curve[n.Id][t] >= 0.5) != (curve[n.Id][t - 1] >= 0.5)) f++; return f; }
+    double popW = eaters.Sum(n => w.FoodNeed(n));
+    double level = eaters.Sum(n => Mean(n) * w.FoodNeed(n)) / popW;
+    double atStart = eaters.Sum(n => curve[n.Id][from] * w.FoodNeed(n)) / popW, atEnd = eaters.Sum(n => curve[n.Id][days] * w.FoodNeed(n)) / popW;
+    double mid = eaters.Sum(n => curve[n.Id][(from + days) / 2] * w.FoodNeed(n)) / popW;
+    var sorted = eaters.Select(Mean).OrderBy(x => x).ToArray();
+    double p90 = sorted[(int)(0.9 * (sorted.Length - 1))];
+    Console.WriteLine();
+    Console.WriteLine($"  AB days {from}-{days}: people-weighted shortage {100 * level:F1}% (day {from} {100 * atStart:F1}%, day {(from + days) / 2} {100 * mid:F1}%, day {days} {100 * atEnd:F1}%; drift last half {100 * (atEnd - mid):+0.0;-0.0}%)");
+    Console.WriteLine($"  AB spread: places mostly fed (<10%) {eaters.Count(n => Mean(n) < 0.1)}, short 10-50% {eaters.Count(n => Mean(n) is >= 0.1 and < 0.5)}, short 50%+ {eaters.Count(n => Mean(n) >= 0.5)}, empty all the time {eaters.Count(n => Mean(n) > 0.999)}; 90th percentile {100 * p90:F0}%");
+    Console.WriteLine($"  AB churn: mean day-to-day wobble (sd) {100 * eaters.Average(Sd):F1}%, places crossing 50% {eaters.Count(n => Flips(n) > 0)}, crossings {eaters.Sum(Flips)}; famine events {famines}");
+    Console.WriteLine($"  AB trade per day: food caravans arrived {foodArrivals / (double)span:F1} ({foodUnits / span:F1} food), other {otherArrivals / (double)span:F1}, raids {raids / (double)span:F2}, caravans on the road {caravanHours / (24.0 * span):F1} (cap {w.Cfg.MaxCaravans})");
+    var byFaction = eaters.GroupBy(n => FactionName(n.Holder.Faction)).Where(g => g.Sum(w.FoodNeed) >= 5)
+        .OrderByDescending(g => g.Sum(w.FoodNeed)).Take(12)
+        .Select(g => $"{g.Key} {100 * g.Sum(n => Mean(n) * w.FoodNeed(n)) / g.Sum(w.FoodNeed):F0}%");
+    Console.WriteLine($"  AB by holder (people-weighted, days {from}-{days}): {string.Join("; ", byFaction)}");
+}
 
 var worst = eaters.OrderByDescending(n => w.FoodNeed(n)).Where(n => curve[n.Id][days] > 0.1).Take(8)
     .Concat(eaters.Where(n => Name(n) is "Catun" or "First Village" or "Cannibal Village").Take(3)).DistinctBy(n => n.Id).ToList();
@@ -173,10 +207,10 @@ string? Arg(string name)
     return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 }
 
-static void ApplyFix(SupplyWorld w, string fix, PopulationData pop, IReadOnlyList<PlaceSpec> specs, double farm, double shop)
+static void ApplyFix(SupplyWorld w, string fix, PopulationData pop, IReadOnlyList<PlaceSpec> specs, double farm, double shop, double budget)
 {
     if (fix == "none") return;
-    if (fix is not ("people" or "people+market")) throw new ArgumentException($"unknown fix '{fix}'");
+    if (fix is not ("people" or "people+market" or "people+handmade")) throw new ArgumentException($"unknown fix '{fix}'");
     int changed = 0;
     double before = 0, after = 0;
     foreach (var site in pop.Sites)
@@ -191,6 +225,7 @@ static void ApplyFix(SupplyWorld w, string fix, PopulationData pop, IReadOnlyLis
     }
 
     Console.WriteLine($"  fix people: {changed} places recounted by the game's own rules; people {before:F0} -> {after:F0}");
+    if (fix == "people+handmade") { Handmade(w, pop, budget); return; }
     if (fix != "people+market") return;
 
     // market: a farming place grows farm x its own need a day (at least the old flat rate), split over its farm lines; a place with a food
@@ -217,6 +252,45 @@ static void ApplyFix(SupplyWorld w, string fix, PopulationData pop, IReadOnlyLis
     }
 
     Console.WriteLine($"  fix market: {farms} farming places grow {farm:F2} x their need, {shops} shop places restock {shop:F2} x their need");
+}
+
+// Seeding B, hand-designed in the shape of the shared map's Draft 18 (2026-12-04): food comes only from a few deposits per major, in its
+// counts, so the imbalance is designed and the rest is trade. Grain 16 (Holy Nation 7, United Cities 2, Slave Traders 2, Shek 1, Swampers 4:
+// riceweed, so the rice line), Produce 11 (Western Hive 10, United Cities 1: greenfruit and cactus), Meat 7 (Cannibals 7). Within a faction
+// the deposits go to its resource places first (villages, farms, camps), then its bases, most people first. Every deposit makes the same,
+// and all of them together make budget x the world's need (the same total as seeding A, so only where it grows differs). Nothing else
+// makes food.
+static void Handmade(SupplyWorld w, PopulationData pop, double budget)
+{
+    (string Faction, Good[] Lines, int Count)[] plan =
+    [
+        ("The Holy Nation", [Good.Grain], 7), ("United Cities", [Good.Grain], 2), ("Slave Traders", [Good.Grain], 2),
+        ("Shek Kingdom", [Good.Grain], 1), ("Swampers", [Good.Rice], 4),
+        ("Western Hive", [Good.Fruit, Good.Cactus], 10), ("United Cities", [Good.Fruit, Good.Cactus], 1),
+        ("Cannibals", [Good.Meat], 7),
+    ];
+    foreach (var n in w.Nodes) foreach (var g in Goods.Food) n.Make[(int)g] = 0;
+    double need = w.Nodes.Where(n => !n.Holder.Fauna && n.Kind != PlaceKind.Lair).Sum(w.FoodNeed);
+    int deposits = plan.Sum(p => p.Count);
+    double each = budget * need / deposits;
+    var used = new HashSet<string>(StringComparer.Ordinal);
+    var log = new List<string>();
+    foreach (var (faction, lines, count) in plan)
+    {
+        var picks = w.Nodes.Where(n => !n.Holder.Fauna && n.Kind is PlaceKind.Resource or PlaceKind.Base && !used.Contains(n.Id)
+                && string.Equals(pop.Db.Find(n.Holder.Faction)?.Name, faction, StringComparison.Ordinal))
+            .OrderBy(n => n.Kind == PlaceKind.Resource ? 0 : 1).ThenByDescending(n => n.Residents + n.Soldiers).ThenBy(n => n.Id, StringComparer.Ordinal)
+            .Take(count).ToList();
+        foreach (var n in picks)
+        {
+            used.Add(n.Id);
+            foreach (var g in lines) n.Make[(int)g] = each / lines.Length / n.Holder.FoodMult;
+        }
+
+        log.Add($"{faction} {string.Join("+", lines)} {picks.Count}/{count}");
+    }
+
+    Console.WriteLine($"  fix handmade: {used.Count} deposits of {deposits} placed, {each:F1} food a day each ({budget:F3} x the world's need {need:F1}): {string.Join("; ", log)}");
 }
 
 // The people a town spawns, by the engine's rules (Meitou.Data ResidentHomes.Entries, PopulationSystem.BarEntries / BarCount,
