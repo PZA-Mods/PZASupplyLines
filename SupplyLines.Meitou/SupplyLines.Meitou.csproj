@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PZA's Supply Lines for Meitou (author PZA, GPLv3 or later). Built against the game's assemblies, never copied: the game loads them. -->
+  <PropertyGroup>
+    <AssemblyName>SupplyLines.Meitou</AssemblyName>
+    <RootNamespace>PZA.SupplyLines.Meitou</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../SupplyLines.Core/SupplyLines.Core.csproj" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Core/Meitou.Core.csproj" Private="false" AdditionalProperties="ApiCompatValidateAssemblies=false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Data/Meitou.Data.csproj" Private="false" AdditionalProperties="ApiCompatValidateAssemblies=false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Simulation/Meitou.Simulation.csproj" Private="false" AdditionalProperties="ApiCompatValidateAssemblies=false" />
+    <ProjectReference Include="$(MeitouEngineDir)src/Meitou.Game/Meitou.Game.csproj" Private="false" AdditionalProperties="ApiCompatValidateAssemblies=false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\PZAMeitouUi\src\*.cs" Link="PzaMeitouUi\%(Filename)%(Extension)" />
+    <None Include="meitou.json" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="SupplyLines.Tests" />
+  </ItemGroup>
+</Project>

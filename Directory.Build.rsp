@@ -1,0 +1,6 @@
+# Meitou's releases stamp their assemblies with the game's version (0.23.0.0, 0.24.0.0, 0.25.0.0...), while the engine submodule
+# builds as 1.0.0.0. .NET refuses to bind a reference to 1.0.0.0 to an older assembly, so stamp every build at meitou.json's
+# gameVersion floor (0.23.0.0, the first release with both ITradePriceFilter and ITradeObserver).
+-p:AssemblyVersion=0.23.0.0
+# Skip MeitouClient's internal NuGet API-compat baseline check when building the engine submodule from source.
+-p:ApiCompatValidateAssemblies=false

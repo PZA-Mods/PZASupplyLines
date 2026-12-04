@@ -1,0 +1,6 @@
+mod/local.props
+Meitou.user.props
+bin/
+obj/
+tests/out/
+mod/out/

@@ -1,0 +1,92 @@
+// PZA's Supply Lines for Meitou: engine adapter for real-squad caravan handover. Author: PZA. Licence: GPLv3 or later.
+// Resolves SpawnPlatoon and DespawnPlatoon by parameter shape (matching Dustlife's EngineSquads) so one build runs on Meitou 0.21.0+.
+using System.Numerics;
+using System.Reflection;
+using Meitou.Simulation;
+using Meitou.Simulation.Factions;
+using Meitou.Simulation.Population;
+
+namespace PZA.SupplyLines.Meitou.Game;
+
+/// <summary>Engine <see cref="ICaravanHost"/> on <see cref="PopulationSystem"/> (serial phases only).</summary>
+public sealed class EngineCaravanSquads(World world, PopulationData data, PopulationSystem population, IReadOnlyDictionary<string, int> siteByNode)
+    : ICaravanHost
+{
+    public const float SpawnRing = 600f;
+
+    static readonly MethodInfo? Despawn = typeof(PopulationSystem).GetMethod(
+        "DespawnPlatoon", BindingFlags.Public | BindingFlags.Instance, [typeof(World), typeof(int)]);
+
+    static readonly MethodInfo? SpawnPlatoonMethod = typeof(PopulationSystem)
+        .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+        .FirstOrDefault(m =>
+        {
+            if (m.Name != "SpawnPlatoon" || m.ReturnType != typeof(int)) return false;
+            var ps = m.GetParameters();
+            return ps.Length >= 8
+                && ps[0].ParameterType == typeof(World) && ps[1].ParameterType == typeof(int)
+                && ps[2].ParameterType == typeof(string) && ps[3].ParameterType == typeof(int)
+                && ps[4].ParameterType == typeof(Vector2) && ps[5].ParameterType == typeof(float)
+                && ps[6].ParameterType == typeof(float) && ps[7].ParameterType == typeof(long)
+                && ps.Skip(8).All(p => p.HasDefaultValue);
+        });
+
+    public bool CanGiveBack => Despawn?.ReturnType == typeof(bool);
+
+    public bool GiveBack(int platoonId)
+    {
+        try { return CanGiveBack && Despawn!.Invoke(population, [world, platoonId]) is true; }
+        catch (Exception) { return false; }
+    }
+
+    public bool Loaded(int platoonId) => world.Platoons.Find(platoonId) is not { State: PlatoonState.Unloaded };
+
+    public int Spawn(string factionId, string templateId, string homeNodeId, Vector2 at, Vector2 goal, string tag)
+    {
+        if (SpawnPlatoonMethod == null) return -1;
+        int fi = data.FactionIndex(factionId);
+        if (fi < 0) return -1;
+        int site = siteByNode.TryGetValue(homeNodeId, out int s) ? s : siteByNode.Values.DefaultIfEmpty(-1).First();
+        if (site < 0) return -1;
+
+        var ps = SpawnPlatoonMethod.GetParameters();
+        var args = new object?[ps.Length];
+        args[0] = world; args[1] = fi; args[2] = templateId; args[3] = site;
+        args[4] = at; args[5] = 0f; args[6] = SpawnRing; args[7] = 0L;
+        for (int i = 8; i < ps.Length; i++) args[i] = ps[i].DefaultValue;
+
+        int id;
+        try { id = SpawnPlatoonMethod.Invoke(population, args) is int r ? r : -1; }
+        catch (Exception) { return -1; }
+        if (id < 0 || world.Platoons.Find(id) is not { } platoon) return -1;
+
+        platoon.ModTag = tag;
+        PopulationSystem.HoldPlatoon(world, id, true);
+        PopulationSystem.SendPlatoon(world, id, goal);
+        return id;
+    }
+
+    public void Send(int platoonId, Vector2 goal) => PopulationSystem.SendPlatoon(world, platoonId, goal);
+
+    public (bool Dead, int Size, Vector2 Pos)? Look(int platoonId) =>
+        world.Platoons.Find(platoonId) is { } p ? (p.Dead, p.Size, p.Position) : null;
+
+    public IEnumerable<(int PlatoonId, string Tag)> Tagged() =>
+        world.Platoons.All
+            .Where(p => p.ModTag.StartsWith(CaravanSquads.TagPrefix, StringComparison.Ordinal))
+            .Select(p => (p.Id, p.ModTag));
+
+    public static void FillPlayerPositions(World world, PopulationData data, List<Vector2> into)
+    {
+        into.Clear();
+        int player = data.Relations.PlayerFaction;
+        if (player < 0) return;
+        var table = world.Characters;
+        for (int s = 0; s < table.HighWater; s++)
+        {
+            if (!table.Next[s].Alive || table.Cold(s) is not { } c || c.Faction != player) continue;
+            var p = table.Next[s].Position;
+            into.Add(new Vector2(p.X, p.Z));
+        }
+    }
+}

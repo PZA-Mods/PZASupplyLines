@@ -1,0 +1,162 @@
+// PZA's Supply Lines: goods, places and the rules' numbers. Author: PZA. Licence: GPLv3 or later.
+// Goods, places and the rules' numbers (design sections 1 and 2). No engine code here.
+namespace PZA.SupplyLines;
+
+/// <summary>The goods. The first five are the food lines: a town eats only the lines its culture allows.</summary>
+public enum Good { Grain, Rice, Cactus, Meat, Fruit, Materials, Iron, Arms, Contraband, Labour }
+
+public static class Goods
+{
+    public const int Count = 10;
+    public static readonly Good[] All = Enum.GetValues<Good>();
+    public static readonly Good[] Food = [Good.Grain, Good.Rice, Good.Cactus, Good.Meat, Good.Fruit];
+    public static bool IsFood(Good g) => g <= Good.Fruit;
+
+    /// <summary>The API's name for a good: "food.grain" .. "food.fruit", "materials", "iron", "arms", "contraband", "labour".</summary>
+    public static string Key(Good g) => IsFood(g) ? "food." + g.ToString().ToLowerInvariant() : g.ToString().ToLowerInvariant();
+
+    public static bool TryParse(string? key, out Good g)
+    {
+        foreach (var x in All)
+            if (string.Equals(Key(x), key, StringComparison.OrdinalIgnoreCase)) { g = x; return true; }
+        g = default;
+        return false;
+    }
+}
+
+public enum PlaceKind { Base, Resource, Territory, Lair }
+
+/// <summary>What a holder brings to a place: its bloc (the UC's takes in the Slave Traders and the Traders Guild), its food and arms factors,
+/// whether it works slaves, and whether it is fauna (fauna make nothing).</summary>
+public sealed record Profile(string Faction, string Bloc, double FoodMult = 1, double ArmsMult = 1, bool Slaver = false, bool Fauna = false);
+
+/// <summary>A trade culture, as far as eating goes: the food lines it won't eat (a line is out when the culture forbids every item in it).</summary>
+public sealed record Culture
+{
+    int _noEatMask;
+    public string Id { get; init; }
+    public IReadOnlySet<Good> NoEat
+    {
+        get;
+        init
+        {
+            field = value;
+            int m = 0;
+            foreach (var g in Goods.Food) if (value.Contains(g)) m |= 1 << (int)g;
+            _noEatMask = m;
+        }
+    }
+
+    public Culture(string id, IReadOnlySet<Good> noEat, bool contrabandIllegal = false, double contrabandMarkup = 1.0)
+    {
+        Id = id;
+        NoEat = noEat;
+        ContrabandIllegal = contrabandIllegal;
+        ContrabandMarkup = contrabandMarkup > 0 && double.IsFinite(contrabandMarkup) ? contrabandMarkup : 1.0;
+    }
+
+    /// <summary>True when contraband (hashish, hemp, bloodrum) is illegal here (subject to gate busts; false in swamper/lawless towns, claim C6).</summary>
+    public bool ContrabandIllegal { get; init; }
+    /// <summary>Highest culture price factor for contraband here (e.g. 12.0 in UC, 1.0 in Swamp).</summary>
+    public double ContrabandMarkup { get; init; } = 1.0;
+
+    public bool Eats(Good line) => Goods.IsFood(line) && (_noEatMask & (1 << (int)line)) == 0;
+}
+
+/// <summary>One place on the road graph. Kind, holder, culture, people and what it makes come from the game each load; the stock is ours
+/// and is saved.</summary>
+public sealed class Node(string id, PlaceKind kind, Profile holder, Culture culture)
+{
+    public string Id { get; } = id;
+    public PlaceKind Kind { get; set; } = kind;
+    public Profile Holder { get; set; } = holder;
+    public Culture Culture { get; set; } = culture;
+    public int Residents { get; set; }
+    public int Soldiers { get; set; }
+    public bool Besieged { get; set; }
+    public double X { get; set; }
+    public double Z { get; set; }
+    /// <summary>Hours left of the repairs after a siege or a taking (materials upkeep doubled).</summary>
+    public double RecoveryHours { get; set; }
+
+    /// <summary>Base output per day by good (food lines, materials, iron, contraband). Arms and labour are never made from nothing.</summary>
+    public readonly double[] Make = new double[Goods.Count];
+    /// <summary>Iron per day the place's smiths can turn into arms (0: no smithy).</summary>
+    public double Smithy { get; set; }
+
+    public readonly double[] Stock = new double[Goods.Count];
+    /// <summary>Food that was needed and not there, in total.</summary>
+    public double Hunger { get; set; }
+    /// <summary>Layer 4: town treasury in cats (conserved across trades; sinks into wages and civic upkeep).</summary>
+    public double Treasury { get; set; }
+    /// <summary>Layer 4: true when this place is a player-built outpost joined to the road network.</summary>
+    public bool IsPlayerBase { get; set; }
+    /// <summary>Last game hour a famine event was emitted here (avoids per-step dictionary lookups).</summary>
+    internal double LastFamineHour = double.NegativeInfinity;
+}
+
+/// <summary>The rules' numbers. Each is from Dustlife's economy (Read) or an Assumption the balance runner fits (design section 2).</summary>
+public sealed class SupplyConfig
+{
+    public double CivFood = 0.05, SoldierFood = 0.1;              // per day: civilians Assumption, soldiers Dustlife's FoodPerMan
+    public double CivMaterials = 0.02, SoldierArms = 0.01;        // Assumption
+    public double RecoveryMaterials = 2;                          // materials upkeep while repairing
+    public double CapDays = 20;                                   // Dustlife's StockCapDays
+    public double CapBase = 50, CapResource = 25, CapTerritory = 15, CapLair = 0;
+    public double LabourPerSlave = 0.02, LabourMax = 0.5, SlaveLossPerDay = 0.02, LabourCap = 60;
+    public PriceCurve Ordinary = new(0.60, 2.20);
+    public PriceCurve Contraband = new(0.80, 1.50);
+
+    // Layer 2: roads and caravans (design section 3; Assumptions for the balance runner)
+    public int MaxCaravans = 60;
+    public double PackSize = 20.0;
+    public double CaravanSpeed = 4909.0;                          // walk speed 45 x 109.1 real s / game hour
+    public double BlocSurplusCapFrac = 0.65;
+    public double BlocNeedCapFrac = 0.45;
+    public double TradeSurplusCapFrac = 0.55;
+    public double SurplusReserveDays = 6.0;
+    public double NeedReserveDays = 5.0;
+    public double TradePriceGap = 1.25;
+    public double MaxRouteCost = 120_000.0;
+    public double DefaultEscort = 1.0;
+    public double EscortScale = 1.0;
+    public double LairRiskWeight = 0.15;
+    public double HostileRiskWeight = 0.25;
+    public double MaxEdgeRisk = 0.95;
+    public double RiskCostFactor = 2.0;
+
+    // Layer 5: smuggling (design sections 3, 4, 9, 10)
+    public int MaxSmugglers = 12;                                 // cap on simultaneous smuggler caravans so legal goods aren't crowded out
+    public double SmuggleSurplusCapFrac = 0.50;
+    public double SmuggleNeedCapFrac = 0.70;
+    public double SmuggleBaseBust = 0.15;
+    public double SmuggleBustPerSoldier = 0.004;
+    public double SmuggleMaxBust = 0.65;
+    public double ContrabandDrainPerDay = 0.015;
+
+    // Layer 6: siege and raid shocks (design sections 2, 3, 6)
+    public double SiegeRecoveryHours = 24.0 * 7.0;                // 7 days of 2x materials upkeep after a siege lifts
+    public double RaidRecoveryHours = 24.0 * 2.0;                 // 2 days of 2x materials upkeep after a town raid
+    public double SiegeArmsMult = 2.0;                            // garrison arms wear multiplier while besieged
+    public double SiegeMaterialsMult = 1.5;                       // wall/gate materials wear multiplier while besieged
+    public double RaidLossFrac = 0.20;                            // default fraction of stock raided/destroyed in a town raid
+    public double MaxRaidLossFrac = 0.50;                         // hard cap on single-raid stock loss fraction
+
+    // Layer 4: money, treasuries, and player bases (design sections 5 and 10)
+    public double BaseTreasuryPerPerson = 500.0;                  // target cats per resident/soldier
+    public double MinTargetTreasury = 1000.0;                     // floor target treasury for small inhabited places
+    public double TreasuryCapMult = 4.0;                          // max treasury = TreasuryCapMult * target
+    public double SalesTaxRate = 0.05;                            // 5% tax on trade settlements
+    public double WagePerSoldierPerDay = 25.0;                    // daily garrison wage sink
+    public double CivicCostPerResidentPerDay = 5.0;               // daily civic maintenance sink
+    public double LocalTaxPerResidentPerDay = 6.5;                // peaceful local commerce tax per resident (scales with food health)
+    public double LocalTaxPerSoldierPerDay = 20.0;                // garrison/trade-hub tax offset in peaceful non-besieged towns
+    public double CaravanUnitValue = 100.0;                       // nominal cats per good unit in inter-bloc settlements
+    public double ShopPurseMin = 0.40;                            // starved-town shop purse multiplier floor
+    public double ShopPurseMax = 1.80;                            // rich-hub shop purse multiplier ceiling
+
+    public double BaseCap(PlaceKind k) => k switch
+    {
+        PlaceKind.Base => CapBase, PlaceKind.Resource => CapResource, PlaceKind.Territory => CapTerritory, _ => CapLair,
+    };
+}

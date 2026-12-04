@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PZA's Supply Lines core: stock, upkeep and prices. No engine code:
+       the Meitou mod, the tests and the fuzz harness use it as it is. -->
+  <PropertyGroup>
+    <AssemblyName>PZA.SupplyLines.Core</AssemblyName>
+    <RootNamespace>PZA.SupplyLines</RootNamespace>
+  </PropertyGroup>
+</Project>

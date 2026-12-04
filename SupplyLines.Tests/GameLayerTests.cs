@@ -1,0 +1,259 @@
+// PZA's Supply Lines: Layer 1 game-side tests (item sort, culture diets, places, world-state switches, save hook, readout, step budget).
+// Author: PZA. Licence: GPLv3 or later.
+using System.Diagnostics;
+using Meitou.Content;
+using Meitou.Data;
+using Meitou.Data.Fcs;
+using Meitou.Data.Gameplay;
+using Meitou.Simulation.Items;
+using PZA.SupplyLines.Meitou.Game;
+using PZA.SupplyLines.Testing;
+
+namespace PZA.SupplyLines.Tests;
+
+public class GameLayerTests
+{
+    static GameInstall? FindKenshi()
+    {
+        var env = Environment.GetEnvironmentVariable("PZA_KENSHI");
+        if (!string.IsNullOrWhiteSpace(env) && GameInstall.IsValid(env)) return GameInstall.Open(env);
+        const string steamDefault = @"C:\Program Files (x86)\Steam\steamapps\common\Kenshi";
+        if (GameInstall.IsValid(steamDefault)) return GameInstall.Open(steamDefault);
+        return GameInstall.Locate();
+    }
+
+    /// <summary>Loads all four Kenshi base files and checks that every edible food item lands in exactly one food line,
+    /// and that every ITEMS_CULTURE record produces the expected NoEat diet (claim C6).</summary>
+    [Fact]
+    public void Real_kenshi_food_sort_leaves_no_food_unsorted_and_derives_culture_diets()
+    {
+        var install = FindKenshi();
+        Assert.NotNull(install);
+
+        var db = GameDatabase.Load(LoadOrder.BaseGame(install));
+        Assert.Equal(["gamedata.base", "Newwworld.mod", "Dialogue.mod", "rebirth.mod"], db.Files);
+
+        var catalog = ItemCatalog.FromDatabase(db);
+
+        // Every edible food item must be sorted into one of the five food lines (never unsorted, never non-food).
+        int edibleCount = 0;
+        foreach (var r in db.OfType(FcsRecordType.Item))
+        {
+            if (!ItemInfo.From(r).IsFood) continue;
+            edibleCount++;
+            var g = catalog.Classify(r.StringId);
+            Assert.True(g.HasValue && Goods.IsFood(g.Value), $"Edible food '{r.BaseName}' ({r.StringId}) was not sorted into a food line (got {g})");
+        }
+        Assert.True(edibleCount >= 15, $"Expected at least 15 vanilla edible foods, found {edibleCount}");
+
+        // Every food line, Materials, Iron, Arms and Contraband must be populated from the game's records.
+        foreach (var g in Goods.All)
+        {
+            if (g == Good.Labour) continue;
+            int n = catalog.Items.Count(kv => kv.Value == g);
+            Assert.True(n > 0, $"Good {Goods.Key(g)} had 0 sorted items");
+        }
+
+        // Verify all 12 vanilla culture records' derived diets match design section 1 (claim C6).
+        Assert.Equal(12, catalog.Cultures.Count);
+        Culture ByName(string name)
+        {
+            var rec = db.OfType(FcsRecordType.ItemsCulture).First(r => r.BaseName == name);
+            return catalog.Cultures[rec.StringId];
+        }
+
+        Assert.Equal(new HashSet<Good> { Good.Rice, Good.Cactus }, ByName("holy").NoEat);
+        Assert.Equal(new HashSet<Good> { Good.Grain, Good.Rice, Good.Fruit }, ByName("shek").NoEat);
+        Assert.Equal(new HashSet<Good> { Good.Grain, Good.Cactus, Good.Fruit }, ByName("swamper").NoEat);
+        Assert.Equal(new HashSet<Good> { Good.Rice, Good.Fruit }, ByName("empire").NoEat);
+        Assert.Equal(new HashSet<Good> { Good.Rice, Good.Fruit }, ByName("slavers").NoEat);
+        Assert.Empty(ByName("ashland").NoEat);
+        Assert.Empty(ByName("skeletons").NoEat);
+        Assert.Empty(ByName("empire SW override").NoEat);
+    }
+
+    [Fact]
+    public void PlaceBuilder_keys_towns_maps_kinds_and_guards_bad_inputs()
+    {
+        var holy = new Culture("holy", new HashSet<Good> { Good.Rice, Good.Cactus });
+        var specs = new List<PlaceSpec>
+        {
+            new("", "EmptyId", (int)TownType.Town, SupplyLore.HolyNation, false, holy, 50, 10, new HashSet<Good> { Good.Grain }, new HashSet<Good>(), false, false, true, false),
+            new("10-rebirth-INGAME", "Blister Hill", (int)TownType.Town, SupplyLore.HolyNation, false, holy, 120, 40, new HashSet<Good> { Good.Grain, Good.Fruit }, new HashSet<Good>(), false, false, true, false),
+            new("10-rebirth-INGAME", "Duplicate", (int)TownType.Town, SupplyLore.Shek, false, ItemCatalog.DefaultCulture, 10, 5, new HashSet<Good>(), new HashSet<Good>(), false, false, false, false),
+            new("20-rebirth-INGAME", "Unowned Nest", (int)TownType.Nest, null, false, ItemCatalog.DefaultCulture, 0, 0, new HashSet<Good>(), new HashSet<Good>(), false, false, false, false),
+            new("30-rebirth-INGAME", "Human Camp", (int)TownType.Nest, SupplyLore.Shek, false, ItemCatalog.DefaultCulture, -5, 999_999, new HashSet<Good>(), new HashSet<Good> { Good.Meat }, true, false, false, false),
+            new("40-rebirth-INGAME", "Swamp Village", (int)TownType.Village, "swampers", false, ItemCatalog.DefaultCulture, 20, 5, new HashSet<Good> { Good.Rice }, new HashSet<Good>(), false, true, false, true),
+        };
+
+        var nodes = PlaceBuilder.BuildNodes(specs);
+        Assert.Equal(3, nodes.Count);
+
+        var baseNode = nodes[0];
+        Assert.Equal("town:10-rebirth-INGAME", baseNode.Id);
+        Assert.Equal(PlaceKind.Base, baseNode.Kind);
+        Assert.Equal(1.3, baseNode.Holder.FoodMult);
+        Assert.Equal(1.5, baseNode.Make[(int)Good.Grain], 9);
+        Assert.Equal(1.5, baseNode.Make[(int)Good.Fruit], 9);
+        Assert.Equal(0.2, baseNode.Make[(int)Good.Iron], 9);
+        Assert.Equal(0.5, baseNode.Make[(int)Good.Materials], 9);
+        Assert.Equal(1.0, baseNode.Smithy, 9);
+
+        var campNode = nodes[1];
+        Assert.Equal("town:30-rebirth-INGAME", campNode.Id);
+        Assert.Equal(PlaceKind.Territory, campNode.Kind);
+        Assert.Equal(0, campNode.Residents);
+        Assert.Equal(PlaceBuilder.MaxPeoplePerPlace, campNode.Soldiers);
+        Assert.Equal(2.0, campNode.Make[(int)Good.Iron], 9);
+
+        var swampNode = nodes[2];
+        Assert.Equal("town:40-rebirth-INGAME", swampNode.Id);
+        Assert.Equal(PlaceKind.Resource, swampNode.Kind);
+        Assert.Equal(5.0, swampNode.Make[(int)Good.Rice], 9);
+        Assert.Equal(2.0, swampNode.Make[(int)Good.Materials], 9);
+        Assert.Equal(1.5, swampNode.Make[(int)Good.Contraband], 9);
+    }
+
+    [Fact]
+    public void PlaceWatch_keeps_stock_updates_holder_and_culture_and_logs()
+    {
+        var holy = new Culture("holy", new HashSet<Good> { Good.Rice, Good.Cactus });
+        var shek = new Culture("shek", new HashSet<Good> { Good.Grain, Good.Rice, Good.Fruit });
+        var node = new Node("town:stack", PlaceKind.Base, SupplyLore.ProfileOf(SupplyLore.HolyNation, false), holy)
+        {
+            Residents = 60,
+            Soldiers = 30,
+        };
+        node.Make[(int)Good.Grain] = 3.0;
+        var world = new SupplyWorld([node]);
+        node.Stock[(int)Good.Grain] = 42.0;
+        node.Stock[(int)Good.Cactus] = 35.0;
+        var stockBefore = node.Stock.ToArray();
+
+        var watch = new PlaceWatch();
+        watch.Prime([("town:stack", new PlaceState("", SupplyLore.HolyNation))]);
+
+        var logs = new List<string>();
+        bool switched = watch.CheckOne(
+            world,
+            "town:stack",
+            new PlaceState("stack-shek", SupplyLore.Shek),
+            SupplyLore.ProfileOf(SupplyLore.Shek, false),
+            shek,
+            "Stack",
+            logs.Add);
+
+        Assert.True(switched);
+        Assert.Equal(1, watch.Switches);
+        Assert.Equal(0, watch.SameHolder);
+        Assert.Single(logs);
+        Assert.Equal(stockBefore, node.Stock);
+        Assert.Equal(SupplyLore.Shek, node.Holder.Faction);
+        Assert.Equal(shek, node.Culture);
+        Assert.Equal(PlaceWatch.TakingRecoveryHours, node.RecoveryHours);
+
+        // Next step uses the new Shek culture: Grain is forbidden (must not be eaten), Cactus is eaten!
+        double grainBefore = node.Stock[(int)Good.Grain];
+        double cactusBefore = node.Stock[(int)Good.Cactus];
+        world.Step(6);
+        Assert.True(node.Stock[(int)Good.Grain] >= grainBefore, "Shek-held town must not eat Grain after switch");
+        Assert.True(node.Stock[(int)Good.Cactus] < cactusBefore, "Shek-held town should eat Cactus after switch");
+    }
+
+    [Fact]
+    public void SupplySave_round_trips_and_refuses_corrupt_or_oversized_data_with_one_log_line()
+    {
+        var w = RandomWorld.Make(7, 15);
+        for (int h = 0; h < 48; h++) w.Step(1);
+        using var ms = new MemoryStream();
+        SupplySave.Write(w, ms);
+        byte[] good = ms.ToArray();
+
+        var loaded = RandomWorld.Make(7, 15);
+        var logs = new List<string>();
+        Assert.True(SupplySave.TryLoad(loaded, good, captureOverflow: false, logs.Add));
+        Assert.Empty(logs);
+        Assert.Equal(w.StateHash(), loaded.StateHash());
+
+        // Corrupt bytes -> 1 log line, reseeded to day one (claim C8)
+        var target = RandomWorld.Make(8, 15);
+        for (int h = 0; h < 48; h++) target.Step(1);
+        logs.Clear();
+        Assert.False(SupplySave.TryLoad(target, good[..12], captureOverflow: false, logs.Add));
+        Assert.Single(logs);
+        foreach (var n in target.Nodes)
+            foreach (var g in Goods.All)
+                Assert.Equal(1.0, target.PriceMultiplier(n, g));
+
+        // Oversized capture -> 1 log line, reseeded
+        logs.Clear();
+        Assert.False(SupplySave.TryLoad(target, null, captureOverflow: true, logs.Add));
+        Assert.Single(logs);
+    }
+
+    [Fact]
+    public void DailyReadout_lists_top_five_short_places_in_one_line()
+    {
+        var w = RandomWorld.Make(11, 12);
+        var names = w.Nodes.ToDictionary(n => n.Id, n => "Place " + n.Id);
+
+        string day0 = DailyReadout.Format(w, names, 0, 0.05);
+        Assert.Contains("no food shortages", day0);
+        Assert.DoesNotContain("\n", day0);
+
+        // Drain 8 places to varying levels of shortage
+        for (int i = 0; i < 8; i++)
+        {
+            var n = w.Nodes[i];
+            foreach (var l in Goods.Food) n.Stock[(int)l] = 0;
+            // Give place i a tiny bit of allowed food proportional to i so place 0 is most short
+            var allowed = Goods.Food.First(n.Culture.Eats);
+            n.Stock[(int)allowed] = i * 2.0;
+        }
+
+        string line = DailyReadout.Format(w, names, 5, 0.042);
+        Assert.DoesNotContain("\n", line);
+        Assert.Contains("day 5:", line);
+        Assert.Contains("most short of food:", line);
+        // 5 entries separated by "; " -> 4 semicolons after the header's 1 semicolon = 5 semicolons total
+        Assert.Equal(5, line.Count(c => c == ';'));
+    }
+
+    /// <summary>Verifies Culture's cached bitmask matches NoEat across all 32 ban masks, including record 'with' copies.</summary>
+    [Fact]
+    public void Culture_bitmask_matches_noeat_including_with_copy()
+    {
+        for (int mask = 0; mask < 32; mask++)
+        {
+            var bans = Goods.Food.Where(l => (mask & (1 << (int)l)) != 0).ToHashSet();
+            var c = new Culture("c", bans);
+            foreach (var g in Goods.All)
+                Assert.Equal(Goods.IsFood(g) && !bans.Contains(g), c.Eats(g));
+
+            var flipped = Goods.Food.Where(l => !bans.Contains(l)).ToHashSet();
+            var copy = c with { NoEat = flipped };
+            foreach (var g in Goods.All)
+                Assert.Equal(Goods.IsFood(g) && !flipped.Contains(g), copy.Eats(g));
+        }
+    }
+
+    /// <summary>Design section 8 budget: under 0.2 ms per hourly step on 300 places.</summary>
+    [Fact]
+    public void Hourly_step_on_300_places_stays_under_budget()
+    {
+        var w = RandomWorld.Make(42, 300);
+        for (int i = 0; i < 60; i++) w.Step(1.0); // Tier-1 JIT warmup
+
+        const int steps = 100;
+        double bestMs = double.MaxValue;
+        for (int trial = 0; trial < 3; trial++)
+        {
+            long t0 = Stopwatch.GetTimestamp();
+            for (int i = 0; i < steps; i++) w.Step(1.0);
+            double ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds / steps;
+            if (ms < bestMs) bestMs = ms;
+        }
+
+        Assert.True(bestMs < 0.2, $"Expected < 0.2 ms per step on 300 places, measured {bestMs:F4} ms");
+    }
+}

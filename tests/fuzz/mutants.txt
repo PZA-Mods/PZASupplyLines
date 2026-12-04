@@ -1,0 +1,295 @@
+# PZA's Supply Lines: known bugs the fuzz harness must catch (PZAMeitouUi\fuzz\mutate.py). Author: PZA. One block per mutant, verbatim.
+# Header: ID | file from the folder that holds the repos | fuzz targets to run | what it plants
+
+@@ SL-cap | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.step | stock may pass its cap
+<<<
+        double after = Math.Min(Cap(n, g), before + amount);
+===
+        double after = before + amount;
+>>>
+
+@@ SL-diet | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.step | a town eats a line its culture bans
+<<<
+            if (n.Culture.Eats((Good)l)) took += Take(n, (Good)l, n.Stock[l] * ratio, Used);
+===
+            took += Take(n, (Good)l, n.Stock[l] * ratio, Used);
+>>>
+
+@@ SL-iron | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.step | arms made without the iron for them
+<<<
+                double use = Math.Min(n.Stock[(int)Good.Iron], Math.Min(n.Smithy * dt, room / eta));
+                if (use > 0)                                        // no iron, no arms (claim C5)
+                {
+                    double took = Take(n, Good.Iron, use, Used);
+                    Put(n, Good.Arms, took * eta, Made);
+===
+                double use = Math.Min(n.Smithy * dt, room / eta);
+                if (use > 0)                                        // no iron, no arms (claim C5)
+                {
+                    double took = Take(n, Good.Iron, use, Used);
+                    Put(n, Good.Arms, use * eta, Made);
+>>>
+
+@@ SL-spill | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.step | a shrunk cap's spill is not counted
+<<<
+            double cap = Cap(n, (Good)g);
+            if (n.Stock[g] > cap) { Lost[g] += n.Stock[g] - cap; n.Stock[g] = cap; }
+===
+            double cap = Cap(n, (Good)g);
+            if (n.Stock[g] > cap) { n.Stock[g] = cap; }
+>>>
+
+@@ SL-slaves | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.step | lost slaves leave the ledger out
+<<<
+        if (slaves > 0) Take(n, Good.Labour, slaves * Math.Min(1, Cfg.SlaveLossPerDay * dt), Lost);
+===
+        if (slaves > 0) n.Stock[(int)Good.Labour] -= slaves * Math.Min(1, Cfg.SlaveLossPerDay * dt);
+>>>
+
+@@ SL-nan | PZASupplyLines\SupplyLines.Core\PriceCurve.cs | supply.price | a ratio that isn't a number gives a price that isn't one
+<<<
+        if (!(r >= 0)) r = 0;                                     // NaN and negatives: empty
+===
+        if (r < 0) r = 0;                                         // NaN and negatives: empty
+>>>
+
+@@ SL-seed | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.seed | a new world doesn't start at normal stock
+<<<
+            if (cap >= 2) n.Stock[(int)g] = 0.5 * cap;
+===
+            if (cap >= 2) n.Stock[(int)g] = 0.5 * cap + 1;
+>>>
+
+@@ SL-read-atomic | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.save | a damaged section clears the ledger before it is refused
+<<<
+            if (count < 0 || count > MaxNodes) throw new InvalidDataException($"{count} places");
+===
+            if (count < 0 || count > MaxNodes) throw new InvalidDataException($"{count} places");
+            Array.Clear(Opening);
+>>>
+
+@@ SL-read-ledger | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.save | a section whose ledger doesn't balance is taken
+<<<
+            if (!(Math.Abs(off) / (1 + flow) <= 1e-6)) throw new InvalidDataException($"the ledger doesn't balance for {Goods.Key((Good)g)}");
+===
+            if (double.IsNaN(off)) throw new InvalidDataException($"the ledger doesn't balance for {Goods.Key((Good)g)}");
+>>>
+
+@@ SL-sort-unsorted | PZASupplyLines\SupplyLines.Meitou\Game\ItemCatalog.cs | supply.sort | edible food without farm ingredients is left unsorted
+<<<
+            if (lines.Count == 0) chosen = Good.Meat;       // non-farmed edible food (fish, hunted) -> Meat
+            else if (lines.Count == 1) chosen = lines.First();
+===
+            if (lines.Count == 0) continue;
+            else if (lines.Count == 1) chosen = lines.First();
+>>>
+
+@@ SL-sort-c6 | PZASupplyLines\SupplyLines.Meitou\Game\ItemCatalog.cs | supply.sort | culture bans a line when any item is forbidden instead of all
+<<<
+                bool allForbidden = true;
+                foreach (var foodId in foods)
+                {
+                    if (!forbidden.Contains(foodId)) { allForbidden = false; break; }
+                }
+                if (allForbidden) noEat.Add(line);
+===
+                bool anyForbidden = false;
+                foreach (var foodId in foods)
+                {
+                    if (forbidden.Contains(foodId)) { anyForbidden = true; break; }
+                }
+                if (anyForbidden) noEat.Add(line);
+>>>
+
+@@ SL-place-lair | PZASupplyLines\SupplyLines.Meitou\Game\PlaceBuilder.cs | supply.places | an unowned lair is kept instead of skipped
+<<<
+        if (kind == PlaceKind.Lair && !hasOwner) return null;
+===
+        if (kind == PlaceKind.Lair && !hasOwner) return (kind, 0);
+>>>
+
+@@ SL-place-cap | PZASupplyLines\SupplyLines.Meitou\Game\PlaceBuilder.cs | supply.places | resident count is not clamped to MaxPeoplePerPlace
+<<<
+                Residents = Math.Clamp(s.Residents, 0, MaxPeoplePerPlace),
+===
+                Residents = s.Residents,
+>>>
+
+@@ SL-watch-stock | PZASupplyLines\SupplyLines.Meitou\Game\PlaceWatch.cs | supply.places | a world-state town switch wipes stock instead of keeping it
+<<<
+        node.Holder = newProfile;
+        node.Culture = newCulture ?? ItemCatalog.DefaultCulture;
+===
+        Array.Clear(node.Stock);
+        node.Holder = newProfile;
+        node.Culture = newCulture ?? ItemCatalog.DefaultCulture;
+>>>
+
+@@ SL-savehook-reseed | PZASupplyLines\SupplyLines.Meitou\Game\SupplySave.cs | supply.savehook | a refused save is not reseeded to day one
+<<<
+        catch (InvalidDataException e)
+        {
+            log?.Invoke(Strings.SaveRefused(e.Message));
+            world.Seed();
+            return false;
+        }
+===
+        catch (InvalidDataException e)
+        {
+            log?.Invoke(Strings.SaveRefused(e.Message));
+            return false;
+        }
+>>>
+
+@@ SL-caravan-cap | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.caravan | active caravans may pass MaxCaravans
+<<<
+    bool CanDispatch() => _caravans.Count < Cfg.MaxCaravans;
+===
+    bool CanDispatch() => true;
+>>>
+
+@@ SL-caravan-c6 | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.caravan | bloc caravan ignores destination culture food ban
+<<<
+                        if (!string.Equals(v.Holder.Bloc, u.Holder.Bloc, StringComparison.Ordinal)) continue;
+                        if (Goods.IsFood(g) && !v.Culture.Eats(g)) continue; // claim C6
+===
+                        if (!string.Equals(v.Holder.Bloc, u.Holder.Bloc, StringComparison.Ordinal)) continue;
+                        // claim C6 bypassed
+>>>
+
+@@ SL-caravan-ledger | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.caravan | departing caravan fails to subtract cargo from origin stock
+<<<
+                        // Cargo leaves u's stock at departure directly into transit (net ledger change = 0)
+                        u.Stock[(int)g] -= q;
+===
+                        // Cargo leaves u's stock at departure directly into transit (net ledger change = 0)
+>>>
+
+@@ SL-trade-other | PZASupplyLines\SupplyLines.Meitou\Game\SupplyTrade.cs | supply.trade | Other items get price-multiplied instead of left untouched
+<<<
+        var good = catalog.Classify(itemRecordId);
+        if (good is not { } g || g == Good.Labour) return vanillaPrice;
+===
+        var good = catalog.Classify(itemRecordId);
+        Good g = good ?? Good.Grain;
+>>>
+
+@@ SL-trade-buyback | PZASupplyLines\SupplyLines.Meitou\Game\SupplyTrade.cs | supply.trade | buy-backs mutate town stock instead of being ignored
+<<<
+        if (buyback || units <= 0 || world == null || catalog == null) return 0;
+===
+        if (units <= 0 || world == null || catalog == null) return 0;
+>>>
+
+@@ SL-trade-floor | PZASupplyLines\SupplyLines.Meitou\Game\SupplyTrade.cs | supply.trade | adjusted price can drop to 0 instead of 1
+<<<
+        long rounded = (long)Math.Round(scaled, MidpointRounding.AwayFromZero);
+        return Math.Max(1L, rounded);
+===
+        long rounded = (long)Math.Floor(scaled);
+        return Math.Max(0L, rounded);
+>>>
+
+@@ SL-squad-loss-ledger | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.squads | wiped external caravan squad drops cargo without counting it in Lost
+<<<
+            var c = _caravans[i];
+            Lost[(int)c.Good] += c.Amount;
+            Emit("caravan_raided", c.CurrentFrom, c.CurrentTo, c.Faction, c.Good, c.Amount);
+===
+            var c = _caravans[i];
+            Emit("caravan_raided", c.CurrentFrom, c.CurrentTo, c.Faction, c.Good, c.Amount);
+>>>
+
+@@ SL-squad-ring | PZASupplyLines\SupplyLines.Meitou\Game\CaravanSquads.cs | supply.squads | hands over a caravan inside MinRadius right in front of the player
+<<<
+            if (dist < Cfg.MinRadius || dist > Cfg.HandOverRadius) continue;
+===
+            if (dist > Cfg.HandOverRadius) continue;
+>>>
+
+@@ SL-smuggle-c6-seize | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.smuggle | seizes contraband even in swamper or lawless towns
+<<<
+                        if (c.Smuggler && !c.Returning && dest != null && dest.Culture.ContrabandIllegal)
+===
+                        if (c.Smuggler && !c.Returning && dest != null)
+>>>
+
+@@ SL-smuggle-bust-ledger | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.smuggle | seized contraband is dropped without counting in Lost
+<<<
+                                Lost[(int)c.Good] += c.Amount;
+                                Emit("contraband_seized", dest.Id, c.From, c.Faction, c.Good, c.Amount);
+===
+                                Emit("contraband_seized", dest.Id, c.From, c.Faction, c.Good, c.Amount);
+>>>
+
+@@ SL-shock-raid-ledger | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.shock | town raid destroys stock without counting it in Lost
+<<<
+            else
+            {
+                Lost[i] += take;
+            }
+===
+            else
+            {
+            }
+>>>
+
+@@ SL-shock-siege-recovery | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.shock | lifting a siege forgets to trigger 7-day repair recovery
+<<<
+            n.RecoveryHours = Math.Max(n.RecoveryHours, Cfg.SiegeRecoveryHours);
+            Emit("siege_lifted", n.Id, "", n.Holder.Faction, Good.Materials, n.Residents);
+===
+            Emit("siege_lifted", n.Id, "", n.Holder.Faction, Good.Materials, n.Residents);
+>>>
+
+@@ SL-money-ledger | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.money | wages drain treasury without counting in MoneySink
+<<<
+                    double paid = Math.Min(n.Treasury, cost);
+                    n.Treasury -= paid;
+                    MoneySink += paid;
+===
+                    double paid = Math.Min(n.Treasury, cost);
+                    n.Treasury -= paid;
+>>>
+
+@@ SL-money-cap | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.money | player trade money ignores TreasuryCap
+<<<
+            double room = Math.Max(0, TreasuryCap(n) - n.Treasury);
+            double kept = Math.Min(room, catsDelta);
+            n.Treasury += kept;
+===
+            double kept = catsDelta;
+            n.Treasury += kept;
+>>>
+
+
+@@ SL-rebuild-besieged | PZASupplyLines\SupplyLines.Core\RuinRebuilder.cs | supply.rebuild | repairs a ruin even while it is under siege
+<<<
+            if (n.Besieged || n.Holder.Fauna || n.Kind == PlaceKind.Lair || string.IsNullOrEmpty(n.Holder.Faction)) continue;
+===
+            if (n.Holder.Fauna || n.Kind == PlaceKind.Lair || string.IsNullOrEmpty(n.Holder.Faction)) continue;
+>>>
+
+@@ SL-rebuild-materials | PZASupplyLines\SupplyLines.Core\RuinRebuilder.cs | supply.rebuild | repairs a ruin without checking Materials stock
+<<<
+            if (n.Stock[(int)Good.Materials] < cost) continue;
+===
+            if (n.Stock[(int)Good.Materials] < 0) continue;
+>>>
+
+
+@@ SL-purse-player | PZASupplyLines\SupplyLines.Core\PurseScaler.cs | supply.purse | scales player squad purse instead of skipping player squads
+<<<
+            if (sq.IsPlayer || sq.Money <= 0 || string.IsNullOrEmpty(sq.NodeId)) continue;
+===
+            if (sq.Money <= 0 || string.IsNullOrEmpty(sq.NodeId)) continue;
+>>>
+
+@@ SL-purse-clobber | PZASupplyLines\SupplyLines.Core\PurseScaler.cs | supply.purse | re-scales shop purse mid-day even when NextRestockTick has not changed
+<<<
+                if (_seenShopRestock.TryGetValue(sq.SquadId, out long prev) && prev == sq.NextRestockTick)
+                    continue;
+===
+                if (_seenShopRestock.TryGetValue(sq.SquadId, out long prev) && prev < 0)
+                    continue;
+>>>

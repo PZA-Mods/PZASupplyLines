@@ -1,0 +1,40 @@
+// PZA's Supply Lines for Meitou: in-game Settings -> Mods page. Author: PZA. Licence: GPLv3 or later.
+using Meitou.Modding;
+
+namespace PZA.SupplyLines.Meitou;
+
+/// <summary>
+/// Mod settings shown in Meitou's Settings -> Mods page. Read when a world starts or during hourly ticks.
+/// </summary>
+public sealed class SupplySettings
+{
+    [Setting("Supply Lines active", Hint = "Runs off-screen town stock, production, upkeep, and road caravans.")]
+    public bool Enabled { get; set; } = true;
+
+    [Setting("Dynamic shop prices", Hint = "Scales shop prices from local scarcity and glut (0.60x to 2.20x; contraband 0.80x to 1.50x) and feeds player trades back into town stock.")]
+    public bool DynamicPrices { get; set; } = true;
+
+    [Setting("Real caravan squads near you", Hint = "Hands off-screen caravans entering your ring to real pack-animal squads on the road.")]
+    public bool RealSquads { get; set; } = true;
+
+    [Setting("Smuggling & gate busts", Hint = "Swamp towns dispatch contraband smugglers to illegal high-markup cities, with garrison gate busts.")]
+    public bool Smuggling { get; set; } = true;
+
+    [Setting("Organic ruin rebuilding", Hint = "Faction-held ruins consume delivered Materials to repair ruined buildings in place without FCS.")]
+    public bool RuinRebuilding { get; set; } = true;
+
+    [Setting("Scale shop & shopper purses", Hint = "Scales shopkeeper purses on restock and daily NPC shopper wages from town treasury health.")]
+    public bool PurseScaling { get; set; } = true;
+
+    [Setting("Link to Dustlife", Hint = "Reads sieges and war raids from Dustlife so war disrupts production, road risk, and warehouses.")]
+    public bool DustlifeLink { get; set; } = true;
+
+    [Setting("Story beats for PZA's Composer", Hint = "Proposes famines, raids, smuggler busts, sieges, and rebuilt settlements to PZA's Composer (works with or without TWR).")]
+    public bool ComposerBeats { get; set; } = true;
+
+    [Setting("News for The Wasteland Remembers", Hint = "Forwards supply shortages, raids, busts, sieges, and rebuilt settlements to TWR's bar talk and news board.")]
+    public bool WastelandNews { get; set; } = true;
+
+    [Setting("Daily summary in log", Hint = "Writes one daily line to the log with active caravans, step time, and top food shortages.")]
+    public bool DailyLog { get; set; } = true;
+}

@@ -1,0 +1,202 @@
+// PZA's Supply Lines for Meitou: public reflection API v1 (design section 7). Author: PZA. Licence: GPLv3 or later.
+// Plain types only (strings, numbers, bools, lists of string-keyed dictionaries); nothing throws; neutral answers when off.
+namespace PZA.SupplyLines.Meitou;
+
+/// <summary>
+/// Public API for other Meitou mods (Dustlife, Composer, TWR, Moonscript), read by reflection
+/// (<c>Type.GetType("PZA.SupplyLines.Meitou.EconomyApi, SupplyLines.Meitou")</c>).
+/// <see cref="Version"/> only grows; <see cref="Generation"/> bumps on every new game or load.
+/// </summary>
+public static class EconomyApi
+{
+    public const int Version = 1;
+    public const string CaravanTagPrefix = "pza.supply:";
+
+    static SupplyWorld? s_world;
+    static IReadOnlyDictionary<string, string>? s_names;
+    static long s_generation;
+
+    internal static long NewWorld()
+    {
+        s_world = null;
+        s_names = null;
+        return ++s_generation;
+    }
+
+    internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names)
+    {
+        s_world = world;
+        s_names = names;
+    }
+
+    public static long Generation => s_generation;
+    public static bool Active => s_world != null;
+    public static bool IsSupplySquad(string? tag) => tag != null && tag.StartsWith(CaravanTagPrefix, StringComparison.Ordinal);
+
+    public static double Stock(string? node, string? good)
+    {
+        if (s_world is not { } w || w.Find(node) is not { } n || string.IsNullOrEmpty(good)) return 0;
+        try
+        {
+            if (string.Equals(good, "food", StringComparison.OrdinalIgnoreCase)) return w.AllowedFood(n);
+            return Goods.TryParse(good, out var g) ? n.Stock[(int)g] : 0;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    public static double Cap(string? node, string? good)
+    {
+        if (s_world is not { } w || w.Find(node) is not { } n || string.IsNullOrEmpty(good)) return 0;
+        try
+        {
+            if (string.Equals(good, "food", StringComparison.OrdinalIgnoreCase)) return 2.0 * w.FoodTarget(n);
+            return Goods.TryParse(good, out var g) ? w.Cap(n, g) : 0;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    public static double Shortage(string? node, string? good)
+    {
+        if (s_world is not { } w || w.Find(node) is not { } n || string.IsNullOrEmpty(good)) return 0;
+        try { return w.Shortage(n, good.ToLowerInvariant()); }
+        catch (Exception) { return 0; }
+    }
+
+    public static double PriceMultiplier(string? node, string? good)
+    {
+        if (s_world is not { } w || w.Find(node) is not { } n || string.IsNullOrEmpty(good)) return 1;
+        try
+        {
+            if (string.Equals(good, "food", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var l in Goods.Food) if (n.Culture.Eats(l)) return w.PriceMultiplier(n, l);
+                return 1;
+            }
+            return Goods.TryParse(good, out var g) ? w.PriceMultiplier(n, g) : 1;
+        }
+        catch (Exception) { return 1; }
+    }
+
+    public static double RoadRisk(string? fromNode, string? toNode)
+    {
+        if (s_world is not { Roads: { } roads } w || string.IsNullOrEmpty(fromNode) || string.IsNullOrEmpty(toNode)) return 0;
+        try { return roads.Risk(fromNode, toNode, w.Cfg); }
+        catch (Exception) { return 0; }
+    }
+
+    public static double Treasury(string? node)
+    {
+        if (s_world is not { } w || w.Find(node) is not { } n) return 0;
+        try { return n.Treasury; }
+        catch (Exception) { return 0; }
+    }
+
+    public static double ShopPurseMultiplier(string? node)
+    {
+        if (s_world is not { } w || w.Find(node) is not { } n) return 1;
+        try { return w.ShopPurseMultiplier(n); }
+        catch (Exception) { return 1; }
+    }
+
+    public static IReadOnlyList<IReadOnlyDictionary<string, object>> Nodes()
+    {
+        if (s_world is not { } w) return [];
+        try
+        {
+            var names = s_names;
+            var list = new List<IReadOnlyDictionary<string, object>>(w.Nodes.Count);
+            foreach (var n in w.Nodes)
+            {
+                string name = names != null && names.TryGetValue(n.Id, out var label) ? label : n.Id;
+                var row = new Dictionary<string, object>
+                {
+                    ["Node"] = n.Id,
+                    ["Name"] = name,
+                    ["Kind"] = n.Kind.ToString().ToLowerInvariant(),
+                    ["Holder"] = n.Holder.Faction,
+                    ["Besieged"] = n.Besieged,
+                    ["Treasury"] = n.Treasury,
+                    ["ShopPurseMult"] = w.ShopPurseMultiplier(n),
+                    ["IsPlayerBase"] = n.IsPlayerBase,
+                    ["X"] = n.X,
+                    ["Z"] = n.Z,
+                    ["food"] = w.AllowedFood(n),
+                    ["food.cap"] = 2.0 * w.FoodTarget(n),
+                };
+                foreach (var g in Goods.All)
+                {
+                    string k = Goods.Key(g);
+                    row[k] = n.Stock[(int)g];
+                    row[k + ".cap"] = w.Cap(n, g);
+                }
+                list.Add(row);
+            }
+            return list;
+        }
+        catch (Exception) { return []; }
+    }
+
+    public static IReadOnlyList<IReadOnlyDictionary<string, object>> Caravans()
+    {
+        if (s_world is not { } w) return [];
+        try
+        {
+            var list = new List<IReadOnlyDictionary<string, object>>(w.Caravans.Count);
+            foreach (var c in w.Caravans)
+            {
+                var (x, z) = w.CaravanPosition(c);
+                list.Add(new Dictionary<string, object>
+                {
+                    ["Id"] = c.Id,
+                    ["Faction"] = c.Faction,
+                    ["From"] = c.From,
+                    ["To"] = c.To,
+                    ["Good"] = Goods.Key(c.Good),
+                    ["Amount"] = c.Amount,
+                    ["Progress"] = c.Progress,
+                    ["Escort"] = c.Escort,
+                    ["Smuggler"] = c.Smuggler,
+                    ["X"] = x,
+                    ["Z"] = z,
+                });
+            }
+            return list;
+        }
+        catch (Exception) { return []; }
+    }
+
+    public static IReadOnlyList<IReadOnlyDictionary<string, object>> News(long sinceSeq = 0)
+    {
+        if (s_world is not { } w) return [];
+        try
+        {
+            var list = new List<IReadOnlyDictionary<string, object>>();
+            foreach (var e in w.Events)
+            {
+                if (e.Seq <= sinceSeq) continue;
+                list.Add(new Dictionary<string, object>
+                {
+                    ["Seq"] = e.Seq,
+                    ["Generation"] = s_generation,
+                    ["Hours"] = e.Hours,
+                    ["Key"] = e.Key,
+                    ["Node"] = e.Node,
+                    ["OtherNode"] = e.OtherNode,
+                    ["Faction"] = e.Faction,
+                    ["Good"] = e.GoodKey,
+                    ["Amount"] = e.Amount,
+                });
+            }
+            return list;
+        }
+        catch (Exception) { return []; }
+    }
+
+    public static bool TryConsume(string? node, string? good, double amount, string reason = "")
+    {
+        _ = reason;
+        if (s_world is not { } w) return false;
+        try { return w.TryConsume(node, good, amount); }
+        catch (Exception) { return false; }
+    }
+}

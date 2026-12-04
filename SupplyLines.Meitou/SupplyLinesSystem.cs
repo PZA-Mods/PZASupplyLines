@@ -1,0 +1,266 @@
+// PZA's Supply Lines for Meitou: hourly world tick system, save hook, and daily readout. Author: PZA. Licence: GPLv3 or later.
+using System.Diagnostics;
+using System.Numerics;
+using Meitou.Modding;
+using Meitou.Simulation;
+using Meitou.Simulation.Population;
+using Meitou.Simulation.Trading;
+using PZA.SupplyLines.Meitou.Game;
+
+namespace PZA.SupplyLines.Meitou;
+
+/// <summary>
+/// Supply Lines' per-world tick system (one per new game or load). Builds places and roads from <see cref="PopulationData"/>,
+/// steps <see cref="SupplyWorld"/> once per game hour with zero per-frame allocations, follows world-state town switches,
+/// syncs optional links (Dustlife, Composer, The Wasteland Remembers), hands near-player caravans to real squads,
+/// adjusts shop prices through <see cref="ITradePriceFilter"/>, saves through <see cref="IModSaveData"/>, and logs one
+/// food-shortage summary line per game day.
+/// </summary>
+public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? population, SupplySettings settings, Action<string> log)
+    : ITickSystem, ITradePriceFilter, ITradeObserver, IModSaveData, IStateHashed
+{
+    public SupplyLinesSystem(PopulationData data, PopulationSystem? population, Action<string> log)
+        : this(data, population, new SupplySettings(), log) { }
+    const int MaxStepsPerTick = 24 * 7;
+
+    readonly long _generation = EconomyApi.NewWorld();
+    SupplyWorld? _world;
+    ItemCatalog? _catalog;
+    HashSet<string>? _fauna;
+    Dictionary<string, string> _names = new(StringComparer.Ordinal);
+    string[] _siteNodeIds = [];
+    readonly PlaceWatch _watch = new();
+    readonly DustlifeLink _dustlife = new();
+    readonly ComposerLink _composer = new();
+    readonly WastelandLink _twr = new();
+    readonly List<Vector2> _playerPos = [];
+    CaravanSquads? _caravanSquads;
+    EngineCaravanSquads? _caravanHost;
+    readonly RuinRebuilder _rebuilder = new();
+    EngineRuinHost? _ruinHost;
+    readonly PurseScaler _purseScaler = new();
+    EnginePurseScaler? _purseHost;
+    readonly PlayerBaseSync _playerBaseSync = new();
+    EnginePlayerBases? _playerBaseHost;
+    long _lastNewsSeq;
+    bool _dustlifeSaid, _composerSaid, _twrSaid;
+
+    byte[]? _pendingSave;
+    bool _captureOverflow;
+    double _lastHour = double.NaN;
+    int _summaryDay = -1;
+    double _lastStepMs;
+    bool _failed;
+
+    public long Generation => _generation;
+    public SupplyWorld? Supply => _world;
+    public ItemCatalog? Catalog => _catalog;
+
+    public void SlowWorld(World world)
+    {
+        if (!settings.Enabled || _failed) return;
+        if (_world == null)
+        {
+            Start(world);
+            if (_world == null) return;
+        }
+
+        double hours = world.GameHours;
+        if (!double.IsFinite(hours) || hours < _lastHour + 1.0) return;
+
+        int steps = Math.Clamp((int)Math.Floor(hours - _lastHour), 1, MaxStepsPerTick);
+        if (_catalog != null && _fauna != null)
+            _watch.PollSites(_world, data, _catalog, _fauna, _siteNodeIds, log);
+
+        if (settings.DustlifeLink)
+        {
+            _dustlife.Sync(_world);
+            if (_dustlife.Bound && !_dustlifeSaid) { _dustlifeSaid = true; log("linked to Dustlife: sieges and war road risk active"); }
+        }
+
+        _world.Cfg.MaxSmugglers = settings.Smuggling ? 12 : 0;
+
+        long t0 = Stopwatch.GetTimestamp();
+        for (int i = 0; i < steps; i++) _world.Step(1.0);
+        _lastStepMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds / steps;
+        _lastHour = Math.Floor(hours);
+
+        EngineCaravanSquads.FillPlayerPositions(world, data, _playerPos);
+        if (settings.RealSquads && _caravanSquads != null && _caravanHost != null)
+            _caravanSquads.Sync(_world, _caravanHost, _playerPos);
+
+        if (settings.RuinRebuilding && _ruinHost != null)
+            _rebuilder.Step(_world, _ruinHost);
+
+        if (settings.PurseScaling && _purseHost != null)
+            _purseScaler.Step(_world, _purseHost);
+
+        if (_playerBaseHost != null)
+            _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);
+
+        ForwardNews();
+
+        int day = (int)(hours / 24.0);
+        if (day != _summaryDay)
+        {
+            bool first = _summaryDay < 0;
+            _summaryDay = day;
+            if (!first && settings.DailyLog) log(DailyReadout.Format(_world, _names, day, _lastStepMs));
+        }
+    }
+
+    void ForwardNews()
+    {
+        if (_world == null || _world.Events.Count == 0) return;
+        List<SupplyEvent>? fresh = null;
+        foreach (var e in _world.Events)
+        {
+            if (e.Seq <= _lastNewsSeq) continue;
+            _lastNewsSeq = e.Seq;
+            (fresh ??= []).Add(e);
+        }
+        if (fresh == null) return;
+
+        if (settings.ComposerBeats)
+        {
+            _composer.Forward(_world, fresh, _playerPos);
+            if (_composer.Bound && !_composerSaid) { _composerSaid = true; log("linked to PZA's Composer: supply beats proposed"); }
+        }
+        if (settings.WastelandNews)
+        {
+            _twr.Forward(fresh, _names);
+            if (_twr.Bound && !_twrSaid) { _twrSaid = true; log("linked to The Wasteland Remembers: supply news forwarded"); }
+        }
+    }
+
+    void Start(World world)
+    {
+        EconomyApi.Attach(null, null);
+        try
+        {
+            _catalog = ItemCatalog.FromDatabase(data.Db);
+            _fauna = PlaceReader.FaunaFactions(data);
+            var (specs, names) = PlaceReader.Read(data, _catalog);
+            _names = names;
+            _siteNodeIds = new string[data.Sites.Count];
+            for (int i = 0; i < data.Sites.Count; i++)
+            {
+                string inst = data.Sites[i].InstanceId;
+                _siteNodeIds[i] = string.IsNullOrWhiteSpace(inst) ? "" : $"town:{inst}";
+            }
+
+            _world = new SupplyWorld(PlaceBuilder.BuildNodes(specs))
+            {
+                RngSeed = world.Seed == 0 ? 0x505A_4153_5550_4C59UL : world.Seed ^ 0x505A_4153_0000_0002UL,
+                IsHostile = (a, b) =>
+                {
+                    int fa = data.FactionIndex(a), fb = data.FactionIndex(b);
+                    return fa >= 0 && fb >= 0 && data.Relations.IsHostile(fa, fb);
+                },
+            };
+            _world.Roads = RoadBuilder.Build(data, _world);
+
+            bool loaded = SupplySave.TryLoad(_world, _pendingSave, _captureOverflow, log);
+            _pendingSave = null;
+            _captureOverflow = false;
+
+            _watch.PrimeSites(data);
+            _ruinHost = new EngineRuinHost(world, data);
+            _rebuilder.Reset();
+            _purseHost = new EnginePurseScaler(world, _siteNodeIds);
+            _purseScaler.Reset();
+            _playerBaseHost = new EnginePlayerBases(world);
+            _playerBaseSync.Reset();
+            _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);
+            if (settings.ComposerBeats && _composer.Probe() && !_composerSaid)
+            {
+                _composerSaid = true;
+                log("linked to PZA's Composer: supply beats proposed (independent of TWR)");
+            }
+            if (settings.WastelandNews && _twr.Probe() && !_twrSaid)
+            {
+                _twrSaid = true;
+                log("linked to The Wasteland Remembers: supply news forwarded");
+            }
+            EconomyApi.Attach(_world, _names);
+            if (population != null)
+            {
+                var siteByNode = new Dictionary<string, int>(StringComparer.Ordinal);
+                for (int i = 0; i < _siteNodeIds.Length; i++)
+                    if (_siteNodeIds[i].Length > 0) siteByNode.TryAdd(_siteNodeIds[i], i);
+                _caravanSquads = new CaravanSquads();
+                _caravanHost = new EngineCaravanSquads(world, data, population, siteByNode);
+            }
+            _lastNewsSeq = _world.Events.Count > 0 ? _world.Events[^1].Seq : 0;
+            double now = double.IsFinite(world.GameHours) ? world.GameHours : 0;
+            _lastHour = Math.Floor(now);
+            _summaryDay = (int)(now / 24.0);
+
+            log(Strings.WorldStarted(_world.Nodes.Count, _world.Roads.Edges.Count, _catalog.Cultures.Count, _catalog.Items.Count, loaded));
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            log(Strings.StartFailed(e.Message));
+            _world = null;
+            _failed = true;
+            EconomyApi.Attach(null, null);
+        }
+    }
+
+    public void Hash(ref StateHasher hasher)
+    {
+        if (_world == null) return;
+        hasher.Add(_world.StateHash());
+        hasher.Add(BitConverter.DoubleToInt64Bits(_lastHour));
+    }
+
+    /// <summary>Layer 3 price filter: one lookup, pure read, zero allocations, never throws or returns negative.</summary>
+    public long Price(World world, in TradeDeal deal, long price)
+    {
+        if (!settings.Enabled || !settings.DynamicPrices || _world == null || _catalog == null || price <= 0) return price;
+        string? nodeId = ResolveTradeNode(world, deal.ShopSquad, deal.Customer);
+        return SupplyTrade.ApplyPrice(_world, _catalog, nodeId, deal.Record, price);
+    }
+
+    /// <summary>Layer 3 trade observer (Meitou >= 0.23.0): feeds player window buys/sells back into town stock; ignores buy-backs and NPC shopping.</summary>
+    public void Traded(World world, in TradeSale sale)
+    {
+        if (!settings.Enabled || !settings.DynamicPrices || _world == null || _catalog == null || sale.Buyback || sale.Units <= 0) return;
+        if (sale.Kind is not (TradeSaleKind.WindowBuy or TradeSaleKind.WindowSell)) return;
+        bool playerSells = sale.Kind == TradeSaleKind.WindowSell;
+        var shopParty = playerSells ? sale.Buyer : sale.Seller;
+        var customerParty = playerSells ? sale.Seller : sale.Buyer;
+        string? nodeId = ResolveTradeNode(world, shopParty.Squad, customerParty.Character);
+        SupplyTrade.ApplyTrade(_world, _catalog, nodeId, sale.Record, sale.Units, playerSells, sale.Buyback);
+        if (sale.Price > 0)
+            _world.RecordPlayerTradeMoney(nodeId, playerSells ? -sale.Price : sale.Price);
+    }
+
+    string? ResolveTradeNode(World world, int shopSquad, CharacterId customer)
+    {
+        if (shopSquad >= 0 && world.Squads.Find(shopSquad) is { Town: >= 0 } sq && sq.Town < _siteNodeIds.Length)
+        {
+            string id = _siteNodeIds[sq.Town];
+            if (id.Length > 0) return id;
+        }
+        if (world.Characters.TryResolveNext(customer, out int slot))
+        {
+            int site = data.TownAt(world.Characters.Next[slot].Position);
+            if (site >= 0 && site < _siteNodeIds.Length && _siteNodeIds[site].Length > 0)
+                return _siteNodeIds[site];
+        }
+        return null;
+    }
+
+    public void Write(Stream stream)
+    {
+        if (_world == null) return;
+        SupplySave.Write(_world, stream);
+    }
+
+    public void Read(Stream stream)
+    {
+        _pendingSave = SupplySave.Capture(stream);
+        _captureOverflow = _pendingSave == null;
+    }
+}

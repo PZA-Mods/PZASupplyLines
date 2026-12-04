@@ -1,0 +1,155 @@
+// PZA's Supply Lines for Meitou: in-game Supply Ledger window on PZA's Meitou UI (Shift+U). Author: PZA. Licence: GPLv3 or later.
+// Follows PZA UI rules: help tab inside, F7 hides with HUD, Escape closes, drag title to move, screen-scaled fractions, pure EconomyApi reads.
+using Meitou.Data.Ui;
+using Meitou.Game.Ui;
+using PZA.MeitouUi;
+
+namespace PZA.SupplyLines.Meitou.Ui;
+
+public static class SupplyLedgerWindow
+{
+    const string Id = "pza.supplylines.ledger";
+    static PzaWindow? s_window;
+    static long s_lastRefreshTick;
+    static string s_header = "Supply Lines: waiting for world...";
+    static List<string> s_shortages = [];
+    static List<string> s_caravans = [];
+    static List<string> s_treasuries = [];
+
+    static readonly string HelpText =
+        "PZA's Supply Lines Ledger (Shift+U)\n\n" +
+        "- Shortages: Towns running low on food, iron, arms, or contraband, with live shop price multipliers (0.60x-2.20x ordinary; 0.80x-1.50x contraband).\n" +
+        "- Caravans: Active supply, trade, and smuggler caravans moving on real roads (handed to real squads near you).\n" +
+        "- Treasuries: Richest hubs vs. strapped towns (scales shop restock purses and daily NPC shopper wages), plus your auto-detected player outposts.\n\n" +
+        "Controls: Shift+U toggles this window; Escape closes it; F7 hides it with the HUD; drag the title bar to move; Settings -> Mods toggles individual features.";
+
+    public static void Setup()
+    {
+        if (s_window != null) return;
+        s_window = new PzaWindow(Id, BuildLayout, modal: false)
+        {
+            Bind = Bind,
+            Event = OnEvent,
+        };
+        PzaUi.Add(s_window);
+    }
+
+    public static void Toggle() => s_window?.Toggle();
+    public static void Open() => s_window?.Open();
+    public static void Close() => s_window?.Close();
+
+    static string BuildLayout() => PzaLayout.Doc(
+        PzaLayout.Window("Root", "PZA'S SUPPLY LINES — LEDGER (Shift+U)", 0.22, 0.14, 0.56, 0.68,
+            PzaLayout.Text("lbHeader", 0.03, 0.02, 0.94, 0.06, wrap: true),
+            PzaLayout.Tabs("tbMain", 0.03, 0.09, 0.94, 0.80,
+                ("Shortages & Prices", [PzaLayout.List("lsShortages", 0.01, 0.02, 0.98, 0.96)]),
+                ("Caravans", [PzaLayout.List("lsCaravans", 0.01, 0.02, 0.98, 0.96)]),
+                ("Treasuries & Bases", [PzaLayout.List("lsTreasuries", 0.01, 0.02, 0.98, 0.96)]),
+                PzaLayout.HelpList("Help", "lsHelp")),
+            PzaLayout.Button("btnRefresh", 0.03, 0.91, 0.18, 0.06),
+            PzaLayout.Button("btnClose", 0.79, 0.91, 0.18, 0.06, isDefault: true)));
+
+    static void RefreshSnapshot()
+    {
+        if (!EconomyApi.Active)
+        {
+            s_header = "Supply Lines: inactive (start or load a game)";
+            s_shortages = ["No active world."];
+            s_caravans = ["No active world."];
+            s_treasuries = ["No active world."];
+            return;
+        }
+
+        var nodes = EconomyApi.Nodes();
+        var caravans = EconomyApi.Caravans();
+        int besieged = 0, playerBases = 0;
+        var shortRows = new List<(double Score, string Line)>();
+        var treasRows = new List<(double Mult, string Line)>();
+        var baseLines = new List<string>();
+
+        foreach (var row in nodes)
+        {
+            string id = row.TryGetValue("Node", out var iv) ? iv?.ToString() ?? "" : "";
+            string name = row.TryGetValue("Name", out var nv) ? nv?.ToString() ?? id : id;
+            bool isBesieged = row.TryGetValue("Besieged", out var bv) && bv is true;
+            bool isPlayer = row.TryGetValue("IsPlayerBase", out var pv) && pv is true;
+            if (isBesieged) besieged++;
+            if (isPlayer) playerBases++;
+
+            double foodShort = EconomyApi.Shortage(id, "food");
+            double foodMult = EconomyApi.PriceMultiplier(id, "food");
+            double ironMult = EconomyApi.PriceMultiplier(id, "iron");
+            double contraMult = EconomyApi.PriceMultiplier(id, "contraband");
+            string tag = isBesieged ? " [SIEGE]" : isPlayer ? " [OUTPOST]" : "";
+
+            if (foodShort > 0.02 || foodMult > 1.05 || contraMult > 1.05)
+                shortRows.Add((foodShort, $"{name}{tag}: food {foodShort * 100:F0}% short ({foodMult:F2}x) | iron {ironMult:F2}x | contra {contraMult:F2}x"));
+
+            double treas = row.TryGetValue("Treasury", out var tv) && tv is double td ? td : 0;
+            double purseMult = row.TryGetValue("ShopPurseMult", out var pmv) && pmv is double pmd ? pmd : 1.0;
+            if (treas > 0 || isPlayer)
+            {
+                string line = $"{name}{tag}: {treas:N0} cats (purse {purseMult:F2}x)";
+                if (isPlayer) baseLines.Add("[YOUR BASE] " + line);
+                else treasRows.Add((purseMult, line));
+            }
+        }
+
+        shortRows.Sort((a, b) => b.Score.CompareTo(a.Score));
+        s_shortages = shortRows.Count == 0
+            ? ["All towns are well-supplied (near 1.00x vanilla prices)."]
+            : shortRows.Take(25).Select(x => x.Line).ToList();
+
+        var carLines = new List<string>(caravans.Count);
+        foreach (var c in caravans)
+        {
+            string from = c.TryGetValue("From", out var fv) ? fv?.ToString() ?? "?" : "?";
+            string to = c.TryGetValue("To", out var tv) ? tv?.ToString() ?? "?" : "?";
+            string good = c.TryGetValue("Good", out var gv) ? gv?.ToString() ?? "?" : "?";
+            double amt = c.TryGetValue("Amount", out var av) && av is double ad ? ad : 0;
+            double prog = c.TryGetValue("Progress", out var prv) && prv is double prd ? prd : 0;
+            bool smug = c.TryGetValue("Smuggler", out var sv) && sv is true;
+            string kind = smug ? "[SMUGGLER] " : "";
+            carLines.Add($"{kind}{from} -> {to}: {amt:F0} {good} ({prog * 100:F0}%)");
+        }
+        s_caravans = carLines.Count == 0 ? ["No caravans currently on the roads."] : carLines;
+
+        treasRows.Sort((a, b) => b.Mult.CompareTo(a.Mult));
+        var tOut = new List<string>();
+        if (baseLines.Count > 0) tOut.AddRange(baseLines);
+        tOut.Add("--- Richest Hubs ---");
+        tOut.AddRange(treasRows.Take(10).Select(x => x.Line));
+        if (treasRows.Count > 10)
+        {
+            tOut.Add("--- Most Strapped Towns ---");
+            tOut.AddRange(treasRows.TakeLast(10).Reverse().Select(x => x.Line));
+        }
+        s_treasuries = tOut;
+
+        s_header = $"Places: {nodes.Count} | Caravans: {caravans.Count} | Besieged: {besieged} | Your Outposts: {playerBases}";
+    }
+
+    static void Bind(UiBindings b)
+    {
+        long now = Environment.TickCount64;
+        if (now - s_lastRefreshTick >= 1000)
+        {
+            s_lastRefreshTick = now;
+            RefreshSnapshot();
+        }
+        b.Text["lbHeader"] = s_header;
+        b.Text["btnRefresh"] = "Refresh";
+        b.Text["btnClose"] = "Close";
+        PzaWindow.Lines(b, "lsShortages", s_shortages);
+        PzaWindow.Lines(b, "lsCaravans", s_caravans);
+        PzaWindow.Lines(b, "lsTreasuries", s_treasuries);
+        s_window?.Paragraphs(b, "lsHelp", HelpText);
+        PzaWindow.Enable(b, "btnRefresh", "btnClose");
+    }
+
+    static void OnEvent(MyGuiEvent e)
+    {
+        if (e.Action == "btnClose") Close();
+        else if (e.Action == "btnRefresh") { s_lastRefreshTick = 0; RefreshSnapshot(); }
+    }
+}

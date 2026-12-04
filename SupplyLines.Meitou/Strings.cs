@@ -1,0 +1,49 @@
+// PZA's Supply Lines for Meitou: translatable UI and log strings. Author: PZA. Licence: GPLv3 or later.
+namespace PZA.SupplyLines.Meitou;
+
+/// <summary>All log and user-facing strings in one table so they stay translatable.</summary>
+public static class Strings
+{
+    public static string Loaded(string version) =>
+        $"v{version} - PZA's Supply Lines for Meitou, by PZA: goods, upkeep and shortages off screen";
+
+    public static string WorldStarted(int places, int roads, int cultures, int items, bool fromSave) =>
+        fromSave
+            ? $"world ready from save: {places} places, {roads} roads, {cultures} cultures, {items} sorted items"
+            : $"world ready (new): {places} places, {roads} roads, {cultures} cultures, {items} sorted items (day one vanilla)";
+
+    public static string SaveRefused(string reason) =>
+        $"saved supply data could not be read ({reason}): reseeded to day one";
+
+    public static string StartFailed(string reason) =>
+        $"Supply Lines could not start and is off for this world: {reason}";
+
+    public static string TownSwitched(string placeName, string id, string fromHolder, string toHolder, string culture) =>
+        $"world-state switch: {placeName} ({id}) {fromHolder} -> {toHolder} (culture: {culture}; stock kept)";
+
+    public static string DailySummaryHeader(int day, int places, int caravans, double stepMs) =>
+        $"day {day}: {places} places, {caravans} caravans (last step {stepMs:F3} ms); most short of food:";
+
+    public static string DailySummaryEntry(string name, string id, double stock, double target, double shortagePct) =>
+        $"{name} ({id}) {stock:F1}/{target:F1} ({shortagePct:F0}% short)";
+
+    public static string DailySummaryNoneShort(int day, int places, int caravans, double stepMs) =>
+        $"day {day}: {places} places, {caravans} caravans (last step {stepMs:F3} ms); no food shortages";
+
+    public static string NewsLine(string key, string placeName, string goodKey, double amount) => key switch
+    {
+        "famine" => $"{placeName} is running dangerously short of food",
+        "caravan_raided" => $"A supply caravan carrying {goodKey} near {placeName} was raided ({amount:F0} lost)",
+        "route_cut" => $"A supply caravan turned back from {placeName} because the road was cut",
+        "contraband_seized" => $"Gate guards at {placeName} seized a smuggler's {goodKey} shipment ({amount:F0} confiscated)",
+        "siege_began" => $"{placeName} is under siege and its supply lines are cut",
+        "siege_lifted" => $"The siege of {placeName} has lifted; rebuilding has begun",
+        "town_raided" => $"Raiders struck {placeName}'s stores ({amount:F0} goods looted or destroyed)",
+        "lair_cleared" => $"A bandit lair near {placeName} was cleared, making the roads safer",
+        "ruin_repaired" => $"Settlers at {placeName} repaired a ruined building using delivered materials",
+        "settlement_rebuilt" => $"{placeName} has been rebuilt from ruins into a working settlement",
+        _ => $"Supply update at {placeName}: {key}",
+    };
+
+    public static string Nobody => "nobody";
+}

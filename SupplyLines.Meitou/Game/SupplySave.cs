@@ -1,0 +1,57 @@
+// PZA's Supply Lines for Meitou: save/load wrapper with cap and clean reseed on corrupt data. Author: PZA. Licence: GPLv3 or later.
+namespace PZA.SupplyLines.Meitou.Game;
+
+/// <summary>
+/// Reads and writes <see cref="SupplyWorld"/> through <c>IModSaveData</c>. A section the core refuses logs one line and reseeds;
+/// it never crashes the game.
+/// </summary>
+public static class SupplySave
+{
+    /// <summary>Upper bound on a single saved Supply Lines section (32 MiB) so a damaged stream cannot exhaust memory.</summary>
+    public const int MaxBytes = 32 * 1024 * 1024;
+
+    /// <summary>Reads bytes from <paramref name="stream"/> up to <see cref="MaxBytes"/>; returns null if the stream exceeds the cap.</summary>
+    public static byte[]? Capture(Stream stream)
+    {
+        using var ms = new MemoryStream();
+        var buf = new byte[8192];
+        int total = 0;
+        int read;
+        while ((read = stream.Read(buf, 0, buf.Length)) > 0)
+        {
+            total += read;
+            if (total > MaxBytes) return null;
+            ms.Write(buf, 0, read);
+        }
+        return ms.ToArray();
+    }
+
+    public static void Write(SupplyWorld world, Stream stream) => world.Write(stream);
+
+    /// <summary>
+    /// Applies <paramref name="pendingBytes"/> to <paramref name="world"/>. Returns true on a clean load; on any refusal
+    /// (<see cref="InvalidDataException"/> or oversized capture), logs one line, reseeds to day one, and returns false.
+    /// </summary>
+    public static bool TryLoad(SupplyWorld world, byte[]? pendingBytes, bool captureOverflow, Action<string>? log)
+    {
+        if (captureOverflow)
+        {
+            log?.Invoke(Strings.SaveRefused($"section exceeds {MaxBytes} bytes"));
+            world.Seed();
+            return false;
+        }
+        if (pendingBytes == null) return false;
+        try
+        {
+            using var ms = new MemoryStream(pendingBytes, writable: false);
+            world.Read(ms);
+            return true;
+        }
+        catch (InvalidDataException e)
+        {
+            log?.Invoke(Strings.SaveRefused(e.Message));
+            world.Seed();
+            return false;
+        }
+    }
+}

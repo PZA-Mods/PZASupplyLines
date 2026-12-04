@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PZA's Supply Lines: the fuzz harness (author PZA, GPLv3 or later). Compiles the core, the game-side readers/rules, and the shared
+       random worlds with PZA's Meitou UI fuzz kit; never shipped. Run: ..\PZAMeitouUi\fuzz\run_fuzz.ps1 -Repo . ; mutation check:
+       python -I ..\PZAMeitouUi\fuzz\mutate.py . -->
+  <Import Project="..\..\..\PZAMeitouUi\fuzz\fuzz.props" />
+  <ItemGroup>
+    <Compile Include="..\..\SupplyLines.Core\**\*.cs" Exclude="..\..\SupplyLines.Core\bin\**;..\..\SupplyLines.Core\obj\**" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\..\SupplyLines.Meitou\Strings.cs" Link="Meitou\Strings.cs" />
+    <Compile Include="..\..\SupplyLines.Meitou\EconomyApi.cs" Link="Meitou\EconomyApi.cs" />
+    <Compile Include="..\..\SupplyLines.Meitou\Game\**\*.cs" Exclude="..\..\SupplyLines.Meitou\Game\EngineCaravanSquads.cs;..\..\SupplyLines.Meitou\Game\EngineRuinHost.cs;..\..\SupplyLines.Meitou\Game\EnginePurseScaler.cs;..\..\SupplyLines.Meitou\Game\EnginePlayerBases.cs" Link="Meitou\Game\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

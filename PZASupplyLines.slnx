@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="SupplyLines.Core/SupplyLines.Core.csproj" />
+  <Project Path="SupplyLines.Meitou/SupplyLines.Meitou.csproj" />
+  <Project Path="SupplyLines.Tests/SupplyLines.Tests.csproj" />
+</Solution>
