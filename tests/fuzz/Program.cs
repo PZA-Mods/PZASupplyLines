@@ -20,7 +20,7 @@ static class Program
     [
         new("supply.step", 300, Step, fz =>
         {
-            foreach (var rule in new[] { "made", "eaten", "hungry", "spilled", "smithed", "consumed", "refused" })
+            foreach (var rule in new[] { "made", "eaten", "hungry", "spilled", "smithed", "consumed", "refused", "floored", "raided_to_floor", "raise_refused_at_floor" })
                 fz.Expect(fz.Counted(rule) > 0, $"rule '{rule}' never fired in {fz.Case} cases (a rule that never fires is a failed test)");
         }),
         new("supply.price", 20000, Price),
@@ -98,14 +98,42 @@ static class Program
                 var n = fz.Pick(w.Nodes);
                 string key = fz.Chance(0.2) ? fz.Word() : fz.Chance(0.3) ? "food" : Goods.Key(fz.Pick(Goods.All));
                 double amount = fz.Double();
+                double floorN = w.FoodFloor(n), foodN = w.AllowedFood(n);
                 fz.Count(w.TryConsume(fz.Chance(0.1) ? fz.Word() : n.Id, key, amount) ? "consumed" : "refused");
+                // 0.9.1: raising men never digs into the floor
+                if (!fz.Expect(w.AllowedFood(n) >= Math.Min(foodN, floorN) - 1e-9, $"{n.Id}: a consume took food {foodN} -> {w.AllowedFood(n)} under the floor {floorN}")) return;
                 w.AddStock(n.Id, key, fz.Double());
                 w.RemoveStock(n.Id, key, fz.Double());
+            }
+            if (fz.Chance(0.05))                                       // Dustlife raising men: asking for just more than sits above the floor
+            {
+                var n = fz.Pick(w.Nodes);
+                double floorN = w.FoodFloor(n), foodN = w.AllowedFood(n);
+                if (floorN > 0 && foodN > floorN)
+                {
+                    bool took = w.TryConsume(n.Id, "food", foodN - floorN + fz.Range(1e-6, floorN));
+                    if (!fz.Expect(!took && w.AllowedFood(n) >= floorN - 1e-9, $"{n.Id}: raising took food {foodN} -> {w.AllowedFood(n)} under the floor {floorN}")) return;
+                    fz.Count("raise_refused_at_floor");
+                }
+            }
+            if (fz.Chance(0.03))                                       // a raid: it leaves the floor (0.9.1)
+            {
+                var n = fz.Pick(w.Nodes);
+                double floorN = w.FoodFloor(n), foodN = w.AllowedFood(n);
+                w.ApplyRaidShock(n.Id, null, fz.Chance(0.1) ? fz.Double() : fz.Range(0, 1));
+                if (!fz.Expect(w.AllowedFood(n) >= Math.Min(foodN, floorN) - 1e-9, $"{n.Id}: a raid took food {foodN} -> {w.AllowedFood(n)} under the floor {floorN}")) return;
+                if (floorN > 0 && foodN > floorN && w.AllowedFood(n) <= floorN + 1e-9) fz.Count("raided_to_floor");
             }
             var before = w.Nodes.Select(n => (n.Stock.ToArray(), n.Culture, w.Total(Good.Iron))).ToList();
             double made = w.Made.Sum(), used = w.Used.Sum(), lost = w.Lost.Sum(), hunger = w.Nodes.Sum(n => n.Hunger);
             double arms0 = w.Made[(int)Good.Arms], iron0 = w.Used[(int)Good.Iron];
-            w.Step(fz.Chance(0.02) ? fz.Pick(OddHours) : fz.Pick(new[] { 1.0, 1, 1, 0.25, 6, 24 }));
+            long tops = w.FloorTopUps;
+            double hours = fz.Chance(0.02) ? fz.Pick(OddHours) : fz.Pick(new[] { 1.0, 1, 1, 0.25, 6, 24 });
+            w.Step(hours);
+            if (w.FloorTopUps > tops) fz.Count("floored");
+            if (hours > 0 && double.IsFinite(hours))                   // 0.9.1: after a step, every inhabited place holds at least its floor
+                foreach (var n in w.Nodes)
+                    if (w.FoodFloor(n) is var fl && fl > 0 && !fz.Expect(w.AllowedFood(n) >= fl - 1e-9, $"{n.Id}: food {w.AllowedFood(n)} under the floor {fl} after a step")) return;
             if (w.Made.Sum() > made) fz.Count("made");
             if (w.Used.Sum() > used) fz.Count("eaten");
             if (w.Lost.Sum() > lost) fz.Count("spilled");

@@ -80,6 +80,21 @@ public sealed class SupplyWorld
     /// <summary>Normal stock: half the cap. For food it is one allowed line's target, set against all the allowed lines together.</summary>
     public double Target(Node n, Good g) => 0.5 * Cap(n, g);
     public double FoodTarget(Node n) => 0.5 * FoodCap(n);
+    /// <summary>The subsistence floor: what a town always keeps of its own people's food (0 for a lair, fauna, nobody living there, or a
+    /// floor of 0 days). Never above the food cap.</summary>
+    public double FoodFloor(Node n)
+    {
+        if (n.Kind == PlaceKind.Lair || n.Holder.Fauna || !(Cfg.FoodFloorDays > 0) || !double.IsFinite(Cfg.FoodFloorDays)) return 0;
+        double f = Cfg.FoodFloorDays * FoodNeed(n);
+        if (!(f > 0) || !double.IsFinite(f) || !HasEatenLine(n)) return 0;
+        return Math.Min(f, FoodCap(n));
+    }
+
+    static bool HasEatenLine(Node n) { for (int l = 0; l < 5; l++) if (n.Culture.Eats((Good)l)) return true; return false; }
+
+    /// <summary>How often a town was fed from its floor (foraged back up), and how much: 0.9.1's rule, counted so it shows it fires.</summary>
+    public long FloorTopUps;
+    public double FloorFood;
     double FoodCap(Node n) { double c = Cfg.BaseCap(n.Kind) + Cfg.CapDays * FoodNeed(n); return c >= 0 && double.IsFinite(c) ? c : 0; }
 
     public double AllowedFood(Node n)
@@ -254,6 +269,22 @@ public sealed class SupplyWorld
             }
         }
 
+        // 4b. the subsistence floor (0.9.1): below it, the town forages back up to it, in the first line it makes and eats (else the first
+        // it eats); booked as made, so the ledger still balances
+        double floor = FoodFloor(n);
+        if (floor > 0)
+        {
+            double have = AllowedFood(n);
+            if (have < floor)
+            {
+                Good? line = null;
+                foreach (var l in Goods.Food) if (n.Culture.Eats(l) && n.Make[(int)l] > 0) { line = l; break; }
+                foreach (var l in Goods.Food) if (line == null && n.Culture.Eats(l)) line = l;
+                double put = line is Good g ? Put(n, g, floor - have, Made) : 0;   // FoodFloor is 0 when no line is eaten
+                if (put > 0) { FloorTopUps++; FloorFood += put; }
+            }
+        }
+
         // 5. upkeep (siege multiplies garrison arms wear and wall/gate materials wear; post-siege/taking/raid recovery doubles materials)
         if (n.Residents > 0)
         {
@@ -355,7 +386,7 @@ public sealed class SupplyWorld
     {
         var n = Find(node);
         if (n == null || !(amount > 0) || !double.IsFinite(amount)) return false;
-        if (key == "food") return AllowedFood(n) >= amount && EatFood(n, amount, partial: false) > 0;
+        if (key == "food") return AllowedFood(n) - FoodFloor(n) >= amount && EatFood(n, amount, partial: false) > 0;   // above the floor only
         if (!Goods.TryParse(key, out var g) || n.Stock[(int)g] < amount) return false;
         Take(n, g, amount, Used);
         return true;
@@ -408,11 +439,13 @@ public sealed class SupplyWorld
             ? Find(raiderNodeId) : null;
 
         double total = 0;
+        double allowed = AllowedFood(n);
+        double foodFrac = allowed > 0 ? Math.Min(frac, Math.Max(0, allowed - FoodFloor(n)) / allowed) : frac;   // raids leave the floor (0.9.1)
         foreach (var g in Goods.All)
         {
             if (g == Good.Labour) continue;
             int i = (int)g;
-            double take = n.Stock[i] * frac;
+            double take = n.Stock[i] * (Goods.IsFood(g) && n.Culture.Eats(g) ? foodFrac : frac);
             if (!(take > 0) || !double.IsFinite(take)) continue;
             n.Stock[i] -= take;
             total += take;

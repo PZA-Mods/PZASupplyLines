@@ -1,10 +1,12 @@
 // PZA's Supply Lines for Meitou: places read from the game (design section 2). Author: PZA. Licence: GPLv3 or later.
 // Never names a town: kind, holder, culture, people and production all come from the town's buildings and records.
 using Meitou.Data;
+using Meitou.Data.World;
 using Meitou.Data.Fcs;
 using Meitou.Data.Gameplay;
 using Meitou.Data.Gameplay.Construction;
 using Meitou.Data.Gameplay.Economy;
+using Meitou.Simulation.Factions;
 using Meitou.Simulation.Population;
 
 namespace PZA.SupplyLines.Meitou.Game;
@@ -54,8 +56,9 @@ public static class PlaceBuilder
     }
 
     /// <summary>Builds a <see cref="Node"/> list from plain specs; skips invalid/duplicate ids and unowned lairs.</summary>
-    public static List<Node> BuildNodes(IEnumerable<PlaceSpec> specs)
+    public static List<Node> BuildNodes(IEnumerable<PlaceSpec> specs, SupplyConfig? cfg = null)
     {
+        cfg ??= new SupplyConfig();
         var nodes = new List<Node>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var s in specs)
@@ -79,20 +82,28 @@ public static class PlaceBuilder
 
             if (hasOwner && !profile.Fauna && kind != PlaceKind.Lair)
             {
-                // Food: total daily rate from design section 2, split across the food lines the place's farms grow
-                // (Layer 2 drops the Layer 1 shop-list fallback so towns without farms rely on caravans).
-                double totalFood = kind switch
+                // Food (0.9.1, the 12-04 food-balance fix): a farming place grows FarmNeedMult x its own need a day (at least design section
+                // 2's flat rate), split over the lines its farms grow; a place with a food shop and no farm restocks ShopNeedMult x its need
+                // in the shop's lines its people eat (the game's shops restock food). Both from the game's data, no hand-made list.
+                double flat = kind switch
                 {
                     PlaceKind.Base => 3.0,
                     PlaceKind.Resource => 2.5 * Math.Max(1, weight),
                     PlaceKind.Territory => 0.25 * Math.Max(1, weight),
                     _ => 0,
                 };
+                double need = cfg.CivFood * node.Residents + cfg.SoldierFood * node.Soldiers;
                 var lines = s.FarmFoodLines.Where(Goods.IsFood).ToList();
-                if (totalFood > 0 && lines.Count > 0)
+                var shopLines = s.ShopFoodLines.Where(g => Goods.IsFood(g) && culture.Eats(g)).ToList();
+                if (lines.Count > 0)
                 {
-                    double perLine = totalFood / lines.Count;
-                    foreach (var l in lines) node.Make[(int)l] = perLine;
+                    double total = Math.Max(flat, cfg.FarmNeedMult * need);
+                    if (total > 0 && double.IsFinite(total)) foreach (var l in lines) node.Make[(int)l] = total / lines.Count;
+                }
+                else if (shopLines.Count > 0 && need > 0)
+                {
+                    double total = cfg.ShopNeedMult * need;
+                    if (total > 0 && double.IsFinite(total)) foreach (var l in shopLines) node.Make[(int)l] = total / shopLines.Count;
                 }
 
                 // Iron and Materials (design section 2: 2.0 at mine/quarry, 0.2 / 0.5 at a base)
@@ -245,20 +256,15 @@ public static class PlaceReader
                 }
             }
 
-            // 2. Inspect resident / bar / default squads for people counts and shop vendor lists
-            int residents = 0, soldiers = 0;
+            // 2. People, counted as the game spawns them (0.9.1: the old average of a link's two numbers counted about 4x too many), and the
+            //    resident / bar / default squads' shop lists
+            var (residents, soldiers) = People(data, site);
             void ReadSquadLinks(IReadOnlyList<RecordLink> links, bool forceCivilian)
             {
                 foreach (var link in links)
                 {
                     var sq = GetSquad(link.Id);
                     if (sq == null) continue;
-                    int squads = Math.Max(1, AvgCount(link.V0, link.V1));
-                    int perSquad = EstimateSquadSize(sq);
-                    int people = squads * perSquad;
-                    bool military = !forceCivilian && IsMilitarySquad(sq);
-                    if (military) soldiers += people;
-                    else residents += people;
 
                     if (sq.BuildingDesignation is 2 or 5) hasSmithy = true;
                     foreach (var vLink in sq.Vendors)
@@ -278,7 +284,7 @@ public static class PlaceReader
 
             ReadSquadLinks(site.Town.Residents, forceCivilian: false);
             ReadSquadLinks(site.Town.BarSquads, forceCivilian: true);
-            if (residents == 0 && soldiers == 0) ReadSquadLinks(site.Town.DefaultResident, forceCivilian: false);
+            ReadSquadLinks(site.Town.DefaultResident, forceCivilian: false);
 
             string nodeId = $"town:{site.InstanceId}";
             names[nodeId] = site.Record.Name;
@@ -304,28 +310,45 @@ public static class PlaceReader
         return (specs, names);
     }
 
-    static int AvgCount(int v0, int v1)
+    /// <summary>
+    /// The people a town spawns, by the engine's own rules (Meitou.Data ResidentHomes.Entries, PopulationSystem.BarEntries / BarCount,
+    /// SquadFactory.ExpectedSize): v0 squads of each resident entry (the faction's then the town's, the first of a template wins), the expected
+    /// number of bar squads, each squad its expected size. Residents and bar patrons are civilians; resident military squads are soldiers.
+    /// </summary>
+    public static (int Residents, int Soldiers) People(PopulationData pop, TownSite site)
     {
-        int lo = Math.Max(0, v0);
-        int hi = v1 > lo ? v1 : lo;
-        return (lo + hi) / 2;
+        var town = site.Town;
+        int fi = town.Faction is { } fid ? pop.FactionIndex(fid) : -1;
+        var faction = fi >= 0 ? pop.Factions[fi] : null;
+        double res = 0, sol = 0;
+        foreach (var e in ResidentHomes.Entries(town, faction)) Add(e.Id, e.V0, false);
+        foreach (var e in PopulationSystem.BarEntries(town, faction)) Add(e.Id, ExpectedBar(e.V0, e.V1), true);
+        return ((int)Math.Clamp(Math.Round(res), 0, MaxPeople), (int)Math.Clamp(Math.Round(sol), 0, MaxPeople));
+
+        void Add(string id, double squads, bool bar)
+        {
+            if (!(squads > 0) || pop.Db.Find(id) is not { } rec || !SquadFactory.IsTemplate(rec)) return;
+            var sq = SquadTemplate.From(rec);
+            double people = squads * SquadFactory.ExpectedSize(sq, 1f);
+            if (!(people > 0) || !double.IsFinite(people)) return;
+            // BuildingDesignation: 2 = Barracks, 5 = Police/Armoury, 8 = HQ, 10 = Prison/Cage
+            bool military = !bar && !sq.IsTrader && (sq.RoamingMilitary || sq.BuildingDesignation is 2 or 5 or 8 or 10);
+            if (military) sol += people;
+            else res += people;
+        }
     }
 
-    static int EstimateSquadSize(SquadTemplate sq)
+    const int MaxPeople = PlaceBuilder.MaxPeoplePerPlace;
+
+    /// <summary>The expected number of bar squads for a (v0, v1) entry, as PopulationSystem.BarCount rolls it: floor(v1 x 0.5 x 0.01 x v0)
+    /// when v0 > 2, then one more per roll of 0..100 at most v1, stopping at the first miss, v0 at most.</summary>
+    public static double ExpectedBar(int v0, int v1)
     {
-        int n = sq.Leader != null ? 1 : 0;
-        foreach (var m in sq.Squad) n += Math.Max(1, AvgCount(m.V0, m.V1));
-        foreach (var m in sq.Squad2) n += Math.Max(1, AvgCount(m.V0, m.V1));
-        if (sq.NumRandomChars > 0 || sq.NumRandomCharsMax > 0)
-            n += AvgCount(sq.NumRandomChars, sq.NumRandomCharsMax);
-        return Math.Max(1, n);
+        if (v0 <= 0) return 0;
+        int n0 = v0 > 2 ? (int)(v1 * 0.5 * 0.009999999776482582 * v0) : 0;
+        double p = Math.Clamp((v1 + 1) / 101.0, 0, 1), e = n0, pk = 1;
+        for (int k = n0; k < v0; k++) { pk *= p; e += pk; }
+        return Math.Min(v0, e);
     }
 
-    static bool IsMilitarySquad(SquadTemplate sq)
-    {
-        if (sq.IsTrader) return false;
-        if (sq.RoamingMilitary) return true;
-        // BuildingDesignation: 2 = Barracks, 5 = Police/Armoury, 8 = HQ, 10 = Prison/Cage
-        return sq.BuildingDesignation is 2 or 5 or 8 or 10;
-    }
 }

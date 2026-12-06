@@ -1,6 +1,10 @@
 # PZA's Supply Lines (for Meitou)
 
-> **Version 0.9.0 (Layers 1–6 + Ruin Rebuilding + Purse Scaling + Auto Player Outposts + Shift+U Supply Ledger + Settings + Moonscript `economy.read`).** Layer 1
+> **Version 0.9.1 (2026-12-05, not released yet): nobody starves.** People counted as the game spawns them (0.9.0 counted
+> about 4x too many), farms grow 2x and food shops restock 1x their town's own need, and every town keeps a 2-day subsistence floor that
+> raids and Dustlife's raising can't take (`docs/no-starvation-2026-12-05.md`).
+>
+> **0.9.0 (Layers 1–6 + Ruin Rebuilding + Purse Scaling + Auto Player Outposts + Shift+U Supply Ledger + Settings + Moonscript `economy.read`).** Layer 1
 > stock/upkeep + Layer 2 roads, caravans, real-squad handover (`pza.supply:<id>`) & `EconomyApi` v1 + Layer 3 live `ITradePriceFilter` &
 > `ITradeObserver` + Layer 4 town treasuries, wages, conserved trade money, live `Squad.Money` shop/shopper purse scaling & player bases +
 > Layer 5 smuggling + Layer 6 siege & raid shocks + organic `Materials`-funded ruin rebuilding via Meitou `BuildingRegistry` + optional

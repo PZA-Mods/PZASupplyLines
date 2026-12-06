@@ -39,8 +39,10 @@ if (Arg("--spec") is { } want)
     return 0;
 }
 
-var nodes = PlaceBuilder.BuildNodes(specs);
 var cfg = new SupplyConfig();
+// 0.9.1 is now the default (people as the game spawns them, farms / shops by need, the subsistence floor); --floor 0 turns the floor off
+if (Arg("--floor") is { } fl) cfg.FoodFloorDays = double.Parse(fl, System.Globalization.CultureInfo.InvariantCulture);
+var nodes = PlaceBuilder.BuildNodes(specs, cfg);
 var w = new SupplyWorld(nodes, cfg) { RngSeed = seed * 0x9E3779B97F4A7C15UL + 1 };
 w.Roads = RoadBuilder.Build(pop, w);
 w.IsHostile = (a, b) => a != b && ((a == "The Holy Nation" && b is "Shek Kingdom" or "United Cities")
@@ -56,7 +58,7 @@ double made = 0, need = 0;
 foreach (var n in eaters) { need += w.FoodNeed(n); made += Goods.Food.Where(n.Culture.Eats).Sum(g => n.Make[(int)g]); }
 double madeAll = w.Nodes.Sum(n => Goods.Food.Sum(g => n.Make[(int)g]) * n.Holder.FoodMult);
 int noFarm = eaters.Count(n => Goods.Food.All(g => !n.Culture.Eats(g) || n.Make[(int)g] <= 0));
-Console.WriteLine($"FoodCurves: {w.Nodes.Count} places, {w.Roads?.Edges.Count ?? 0} roads, {days} days, fix '{fix}', war draw {(warDraw ? "on" : "off")}");
+Console.WriteLine($"FoodCurves: {w.Nodes.Count} places, {w.Roads?.Edges.Count ?? 0} roads, {days} days, fix '{fix}', war draw {(warDraw ? "on" : "off")}, floor {cfg.FoodFloorDays:0.##} days");
 Console.WriteLine($"  eaters: {eaters.Count}; with no food line they can eat made at home: {noFarm}");
 Console.WriteLine($"  food per day, whole world: made {madeAll:F1} (x holder factors, all lines), eaten {need:F1}: {100 * madeAll / Math.Max(1e-9, need):F1}% of the need");
 
@@ -150,6 +152,7 @@ foreach (var (label, lo) in new[] { (">=10%", 0.10), (">=50%", 0.50), (">=85% (f
     Console.WriteLine();
     Console.WriteLine($"  AB days {from}-{days}: people-weighted shortage {100 * level:F1}% (day {from} {100 * atStart:F1}%, day {(from + days) / 2} {100 * mid:F1}%, day {days} {100 * atEnd:F1}%; drift last half {100 * (atEnd - mid):+0.0;-0.0}%)");
     Console.WriteLine($"  AB spread: places mostly fed (<10%) {eaters.Count(n => Mean(n) < 0.1)}, short 10-50% {eaters.Count(n => Mean(n) is >= 0.1 and < 0.5)}, short 50%+ {eaters.Count(n => Mean(n) >= 0.5)}, empty all the time {eaters.Count(n => Mean(n) > 0.999)}; 90th percentile {100 * p90:F0}%");
+    Console.WriteLine($"  floor: {w.FloorTopUps} top-ups, {w.FloorFood:F1} food foraged ({100 * w.FloorFood / Math.Max(1e-9, need * days):F1}% of what was eaten)");
     Console.WriteLine($"  AB churn: mean day-to-day wobble (sd) {100 * eaters.Average(Sd):F1}%, places crossing 50% {eaters.Count(n => Flips(n) > 0)}, crossings {eaters.Sum(Flips)}; famine events {famines}");
     Console.WriteLine($"  AB trade per day: food caravans arrived {foodArrivals / (double)span:F1} ({foodUnits / span:F1} food), other {otherArrivals / (double)span:F1}, raids {raids / (double)span:F2}, caravans on the road {caravanHours / (24.0 * span):F1} (cap {w.Cfg.MaxCaravans})");
     var byFaction = eaters.GroupBy(n => FactionName(n.Holder.Faction)).Where(g => g.Sum(w.FoodNeed) >= 5)
@@ -335,34 +338,7 @@ static void MazalPlaces(SupplyWorld w, IReadOnlyDictionary<string, string> names
 // SquadFactory.ExpectedSize): v0 squads of each resident entry (faction's then town's, first of a template wins), the expected number of
 // bar squads (floor(v1 x 0.5 x 0.01 x v0) when v0 > 2, then one more per roll of 0..100 at most v1, stopping at the first miss, v0 at most),
 // each squad its expected size (a member entry is v0 when v1 is 0 or 100, else (v0 + v1) / 2).
-static (int Residents, int Soldiers) People(PopulationData pop, TownSite site)
-{
-    var town = site.Town;
-    int fi = town.Faction is { } fid ? pop.FactionIndex(fid) : -1;
-    var faction = fi >= 0 ? pop.Factions[fi] : null;
-    double res = 0, sol = 0;
-    foreach (var e in ResidentHomes.Entries(town, faction)) Add(e.Id, e.V0, false);
-    foreach (var e in PopulationSystem.BarEntries(town, faction)) Add(e.Id, ExpectedBar(e.V0, e.V1), true);
-    return ((int)Math.Round(res), (int)Math.Round(sol));
-
-    void Add(string id, double squads, bool bar)
-    {
-        if (pop.Db.Find(id) is not { } rec || !SquadFactory.IsTemplate(rec)) return;
-        var sq = SquadTemplate.From(rec);
-        double people = squads * SquadFactory.ExpectedSize(sq, 1f);
-        bool military = !bar && !sq.IsTrader && (sq.RoamingMilitary || sq.BuildingDesignation is 2 or 5 or 8 or 10);
-        if (military) sol += people;
-        else res += people;
-    }
-}
-
-static double ExpectedBar(int v0, int v1)
-{
-    int n0 = v0 > 2 ? (int)(v1 * 0.5 * 0.009999999776482582 * v0) : 0;
-    double p = Math.Clamp((v1 + 1) / 101.0, 0, 1), e = n0, pk = 1;
-    for (int k = n0; k < v0; k++) { pk *= p; e += pk; }
-    return Math.Min(v0, e);
-}
+static (int Residents, int Soldiers) People(PopulationData pop, TownSite site) => PlaceReader.People(pop, site);
 
 static GameInstall? FindKenshi()
 {

@@ -102,6 +102,13 @@ public sealed class SupplyConfig
     public double CivMaterials = 0.02, SoldierArms = 0.01;        // Assumption
     public double RecoveryMaterials = 2;                          // materials upkeep while repairing
     public double CapDays = 20;                                   // Dustlife's StockCapDays
+    /// <summary>0.9.1: a town always keeps this many days of its own people's food (the subsistence floor, user 2026-12-05: nobody
+    /// starves). Below it after eating, the town forages back up to it (booked as made); raids and Dustlife's raising take only above it.
+    /// 0 turns the floor off.</summary>
+    public double FoodFloorDays = 2;
+    /// <summary>0.9.1 (the 12-04 food-balance fix): a farming place grows this many times its own need; a place with a food shop and no farm
+    /// restocks this many times its need in the lines its shop sells and its people eat.</summary>
+    public double FarmNeedMult = 2.0, ShopNeedMult = 1.0;
     public double CapBase = 50, CapResource = 25, CapTerritory = 15, CapLair = 0;
     public double LabourPerSlave = 0.02, LabourMax = 0.5, SlaveLossPerDay = 0.02, LabourCap = 60;
     public PriceCurve Ordinary = new(0.60, 2.20);

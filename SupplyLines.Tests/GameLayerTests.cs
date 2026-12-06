@@ -93,8 +93,9 @@ public class GameLayerTests
         Assert.Equal("town:10-rebirth-INGAME", baseNode.Id);
         Assert.Equal(PlaceKind.Base, baseNode.Kind);
         Assert.Equal(1.3, baseNode.Holder.FoodMult);
-        Assert.Equal(1.5, baseNode.Make[(int)Good.Grain], 9);
-        Assert.Equal(1.5, baseNode.Make[(int)Good.Fruit], 9);
+        // 0.9.1: a farming place grows 2 x its own need (120 x 0.05 + 40 x 0.1 = 10 a day), split over its two farm lines
+        Assert.Equal(10.0, baseNode.Make[(int)Good.Grain], 9);
+        Assert.Equal(10.0, baseNode.Make[(int)Good.Fruit], 9);
         Assert.Equal(0.2, baseNode.Make[(int)Good.Iron], 9);
         Assert.Equal(0.5, baseNode.Make[(int)Good.Materials], 9);
         Assert.Equal(1.0, baseNode.Smithy, 9);

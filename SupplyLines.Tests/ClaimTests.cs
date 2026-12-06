@@ -58,7 +58,7 @@ public class ClaimTests
     {
         for (ulong seed = 1; seed <= 10; seed++)
         {
-            var w = RandomWorld.Make(seed, 60);
+            var w = RandomWorld.Make(seed, 60, new SupplyConfig { FoodFloorDays = 0 });   // 0.9.1's floor off: the raw stock model
             double days = 0;
             foreach (var n in w.Nodes)
             {
@@ -68,6 +68,58 @@ public class ClaimTests
             for (int h = 0; h < 24 * (Math.Ceiling(days) + 1); h++) w.Step(1);
             foreach (var n in w.Nodes)
                 if (w.FoodNeed(n) > 0) Assert.True(w.AllowedFood(n) == 0, $"seed {seed} {n.Id} still has {w.AllowedFood(n)} after {days:F0} days");
+        }
+    }
+
+    /// <summary>C12 (0.9.1, the subsistence floor): nobody starves. With nothing made at all, and the player buying, Dustlife raising men,
+    /// sieges, takings and raids between steps, every inhabited place ends every step with at least its floor of food (FoodFloorDays x its
+    /// own need), and the ledger still balances (the floor is booked as made).</summary>
+    [Fact]
+    public void C12_no_inhabited_place_ever_runs_out_of_food()
+    {
+        for (ulong seed = 1; seed <= 20; seed++)
+        {
+            var w = RandomWorld.Make(seed, 40);
+            foreach (var n in w.Nodes) Array.Clear(n.Make);                                   // the worst case: nothing grows anywhere
+            w.Seed();
+            var r = new Rand(seed * 7919);
+            for (int h = 0; h < 24 * 90; h++)
+            {
+                RandomWorld.Shake(r, w);
+                if (r.Chance(0.05)) w.ApplyRaidShock(r.Pick(w.Nodes).Id, null, 0.5);
+                w.Step(1);
+                foreach (var n in w.Nodes)
+                {
+                    double floor = w.FoodFloor(n);
+                    if (floor > 0) Assert.True(w.AllowedFood(n) >= floor - 1e-9, $"seed {seed} hour {h} {n.Id}: food {w.AllowedFood(n)} under the floor {floor}");
+                }
+                if (h % 24 == 23) foreach (var g in Goods.All) Assert.True(w.LedgerError(g) <= SupplyWorld.LedgerTolerance, $"seed {seed} day {h / 24} ledger {Goods.Key(g)} off by {w.LedgerError(g)}");
+            }
+            Assert.True(w.FloorTopUps > 0, $"seed {seed}: the floor never fired (a rule that never fires is a failed test)");
+        }
+    }
+
+    /// <summary>C12: raids and Dustlife's raising take food only from above the floor; whatever they leave, the floor is there.</summary>
+    [Fact]
+    public void C12_raids_and_raising_never_dig_into_the_floor()
+    {
+        for (ulong seed = 1; seed <= 20; seed++)
+        {
+            var w = RandomWorld.Make(seed, 40);
+            w.Seed();
+            var r = new Rand(seed * 104729);
+            int refused = 0;
+            foreach (var n in w.Nodes)
+            {
+                double floor = w.FoodFloor(n);
+                if (!(floor > 0)) continue;
+                for (int k = 0; k < 6; k++) w.ApplyRaidShock(n.Id, null, 0.9);
+                Assert.True(w.AllowedFood(n) >= floor - 1e-9, $"seed {seed} {n.Id}: raids left {w.AllowedFood(n)} under the floor {floor}");
+                double above = w.AllowedFood(n) - floor;
+                if (!w.TryConsume(n.Id, "food", above + 1 + r.Int(0, 50))) refused++;
+                Assert.True(w.AllowedFood(n) >= floor - 1e-9, $"seed {seed} {n.Id}: raising men dug into the floor");
+            }
+            Assert.True(refused > 0, $"seed {seed}: raising never met the floor");
         }
     }
 
@@ -120,7 +172,7 @@ public class ClaimTests
             foreach (double residents in new[] { 0.0, 20, 100, 400 })
             {
                 var n = new Node("town:0", PlaceKind.Base, RandomWorld.Profiles[4], culture) { Residents = (int)residents };
-                var w = new SupplyWorld([n]);
+                var w = new SupplyWorld([n], new SupplyConfig { FoodFloorDays = 0 });   // the eating rule itself, without 0.9.1's top-up
                 int p = pattern;
                 foreach (var l in Goods.Food) { n.Stock[(int)l] = p % 5; p /= 5; }
                 double s0 = w.AllowedFood(n), need = w.FoodNeed(n) * (6.0 / 24);
