@@ -15,12 +15,17 @@ public static class SupplyLedgerWindow
     static List<string> s_shortages = [];
     static List<string> s_caravans = [];
     static List<string> s_treasuries = [];
+    static List<string> s_news = [];
+    static List<string> s_ruins = [];
+    public const int NewsShown = 50;
 
     static readonly string HelpText =
         "PZA's Supply Lines Ledger (Shift+U)\n\n" +
         "- Shortages: Towns running low on food, iron, arms, or contraband, with live shop price multipliers (0.60x-2.20x ordinary; 0.80x-1.50x contraband).\n" +
         "- Caravans: Active supply, trade, and smuggler caravans moving on real roads (handed to real squads near you).\n" +
-        "- Treasuries: Richest hubs vs. strapped towns (scales shop restock purses and daily NPC shopper wages), plus your auto-detected player outposts.\n\n" +
+        "- Treasuries: Richest hubs vs. strapped towns (scales shop restock purses and daily NPC shopper wages), plus your auto-detected player outposts.\n" +
+        "- News: the last 50 things that happened, newest first: famines, raided caravans, cut roads, smuggler busts, sieges, raids, repaired buildings, rebuilt settlements, and (with The Wasteland Remembers) goods taken from towns and townsfolk knocked out or killed.\n" +
+        "- Rebuilding: faction-held ruins with buildings still ruined. Each repair costs 12 building materials delivered by caravan, at most one a day per place; when the last building of a ruin is repaired it becomes a working settlement. Counts are since the game was started or loaded.\n\n" +
         "Controls: Shift+U toggles this window; Escape closes it; F7 hides it with the HUD; drag the title bar to move; Settings -> Mods toggles individual features.";
 
     public static void Setup()
@@ -45,6 +50,8 @@ public static class SupplyLedgerWindow
                 ("Shortages & Prices", [PzaLayout.List("lsShortages", 0.01, 0.02, 0.98, 0.96)]),
                 ("Caravans", [PzaLayout.List("lsCaravans", 0.01, 0.02, 0.98, 0.96)]),
                 ("Treasuries & Bases", [PzaLayout.List("lsTreasuries", 0.01, 0.02, 0.98, 0.96)]),
+                ("News", [PzaLayout.List("lsNews", 0.01, 0.02, 0.98, 0.96)]),
+                ("Rebuilding", [PzaLayout.List("lsRuins", 0.01, 0.02, 0.98, 0.96)]),
                 PzaLayout.HelpList("Help", "lsHelp")),
             PzaLayout.Button("btnRefresh", 0.03, 0.91, 0.18, 0.06),
             PzaLayout.Button("btnClose", 0.79, 0.91, 0.18, 0.06, isDefault: true)));
@@ -57,6 +64,8 @@ public static class SupplyLedgerWindow
             s_shortages = ["No active world."];
             s_caravans = ["No active world."];
             s_treasuries = ["No active world."];
+            s_news = ["No active world."];
+            s_ruins = ["No active world."];
             return;
         }
 
@@ -126,7 +135,60 @@ public static class SupplyLedgerWindow
         }
         s_treasuries = tOut;
 
+        var nameOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var row in nodes)
+            if (row.TryGetValue("Node", out var ni) && ni?.ToString() is { Length: > 0 } nid)
+                nameOf[nid] = row.TryGetValue("Name", out var nn) ? nn?.ToString() ?? nid : nid;
+        s_news = NewsLines(EconomyApi.News(), nameOf);
+        s_ruins = RuinLines(EconomyApi.Ruins());
+
         s_header = $"Places: {nodes.Count} | Caravans: {caravans.Count} | Besieged: {besieged} | Your Outposts: {playerBases}";
+    }
+
+    /// <summary>The newest <see cref="NewsShown"/> events, newest first, as "Day N: text".</summary>
+    public static List<string> NewsLines(IReadOnlyList<IReadOnlyDictionary<string, object>> news, IReadOnlyDictionary<string, string> nameOf)
+    {
+        var lines = new List<string>();
+        for (int i = news.Count - 1; i >= 0 && lines.Count < NewsShown; i--)
+        {
+            var e = news[i];
+            string key = e.TryGetValue("Key", out var k) ? k?.ToString() ?? "" : "";
+            string node = e.TryGetValue("Node", out var nd) ? nd?.ToString() ?? "" : "";
+            string good = e.TryGetValue("Good", out var g) ? g?.ToString() ?? "" : "";
+            double amount = e.TryGetValue("Amount", out var a) && a is double ad && double.IsFinite(ad) ? ad : 0;
+            double hours = e.TryGetValue("Hours", out var h) && h is double hd && double.IsFinite(hd) ? hd : 0;
+            string name = nameOf.TryGetValue(node, out var nm) ? nm : node;
+            lines.Add($"Day {(int)(hours / 24) + 1}: {Strings.NewsLine(key, name, good, amount)}");
+        }
+        return lines.Count == 0 ? ["Nothing has happened yet."] : lines;
+    }
+
+    /// <summary>Ruins still being rebuilt first (fewest left first), then the ones whose ruined buildings are all repaired.</summary>
+    public static List<string> RuinLines(IReadOnlyList<IReadOnlyDictionary<string, object>> ruins)
+    {
+        static int I(IReadOnlyDictionary<string, object> r, string k) => r.TryGetValue(k, out var v) && v is int i ? i : 0;
+        static double D(IReadOnlyDictionary<string, object> r, string k) => r.TryGetValue(k, out var v) && v is double d && double.IsFinite(d) ? d : 0;
+        static string S(IReadOnlyDictionary<string, object> r, string k) => r.TryGetValue(k, out var v) ? v?.ToString() ?? "" : "";
+        static bool B(IReadOnlyDictionary<string, object> r, string k) => r.TryGetValue(k, out var v) && v is true;
+        var going = ruins.Where(r => I(r, "RuinedLeft") > 0).OrderBy(r => I(r, "RuinedLeft")).ThenByDescending(r => I(r, "Repaired")).ToList();
+        var done = ruins.Where(r => I(r, "RuinedLeft") <= 0 && (I(r, "Repaired") > 0 || B(r, "Rebuilt"))).ToList();
+        var lines = new List<string>();
+        foreach (var r in going)
+        {
+            double mat = D(r, "Materials"), per = D(r, "MaterialsPerBuilding"), next = D(r, "NextRepairHours");
+            string when = mat + 1e-9 < per ? $"waiting for building materials ({mat:F0} of {per:F0})"
+                        : next > 0 ? $"next repair in {Math.Ceiling(next):F0} h" : "repairing now";
+            lines.Add($"{S(r, "Name")}: {I(r, "RuinedLeft")} ruined building(s) left, {I(r, "Repaired")} repaired; {when}");
+        }
+        if (done.Count > 0)
+        {
+            lines.Add("--- Repaired ---");
+            foreach (var r in done)
+                lines.Add(B(r, "Rebuilt")
+                    ? $"{S(r, "Name")}: rebuilt into a working settlement ({I(r, "Repaired")} building(s) repaired)"
+                    : $"{S(r, "Name")}: every ruined building repaired ({I(r, "Repaired")})");
+        }
+        return lines.Count == 0 ? ["No ruins are being rebuilt. A faction-held ruin starts once caravans deliver building materials."] : lines;
     }
 
     static void Bind(UiBindings b)
@@ -143,6 +205,8 @@ public static class SupplyLedgerWindow
         PzaWindow.Lines(b, "lsShortages", s_shortages);
         PzaWindow.Lines(b, "lsCaravans", s_caravans);
         PzaWindow.Lines(b, "lsTreasuries", s_treasuries);
+        PzaWindow.Lines(b, "lsNews", s_news);
+        PzaWindow.Lines(b, "lsRuins", s_ruins);
         s_window?.Paragraphs(b, "lsHelp", HelpText);
         PzaWindow.Enable(b, "btnRefresh", "btnClose");
     }

@@ -33,6 +33,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
     readonly DustlifeLink _dustlife = new();
     readonly ComposerLink _composer = new();
     readonly WastelandLink _twr = new();
+    readonly TownImpactsLink _impacts = new();
     readonly List<Vector2> _playerPos = [];
     CaravanSquads? _caravanSquads;
     EngineCaravanSquads? _caravanHost;
@@ -43,7 +44,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
     readonly PlayerBaseSync _playerBaseSync = new();
     EnginePlayerBases? _playerBaseHost;
     long _lastNewsSeq;
-    bool _dustlifeSaid, _composerSaid, _twrSaid;
+    bool _dustlifeSaid, _composerSaid, _twrSaid, _impactsSaid;
 
     byte[]? _pendingSave;
     bool _captureOverflow;
@@ -98,6 +99,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
         if (_playerBaseHost != null)
             _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);
 
+        if (settings.TwrImpacts && _catalog != null) ReadImpacts();
         ForwardNews();
 
         int day = (int)(hours / 24.0);
@@ -105,8 +107,19 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
         {
             bool first = _summaryDay < 0;
             _summaryDay = day;
+            _impacts.Retry();                                              // TWR may load after the world starts: try binding once a day
+            if (!first && settings.DailyLog && _impacts.Bound) log(_impacts.Summary());
             if (!first && settings.DailyLog) log(DailyReadout.Format(_world, _names, day, _lastStepMs));
         }
+    }
+
+    /// <summary>0.10.1: what the player did to towns, from TWR (thefts, townsfolk downed or killed), applied to their stores.</summary>
+    void ReadImpacts()
+    {
+        if (_world == null || _catalog == null) return;
+        var cat = _catalog;
+        foreach (var r in _impacts.Read()) _impacts.Apply(_world, id => cat.Classify(id), r);
+        if (_impacts.Bound && !_impactsSaid) { _impactsSaid = true; log("linked to The Wasteland Remembers: town thefts and townsfolk read"); }
     }
 
     void ForwardNews()
@@ -167,6 +180,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
             _watch.PrimeSites(data);
             _ruinHost = new EngineRuinHost(world, data);
             _rebuilder.Reset();
+            _impacts.Reset();
             _purseHost = new EnginePurseScaler(world, _siteNodeIds);
             _purseScaler.Reset();
             _playerBaseHost = new EnginePlayerBases(world);
@@ -182,7 +196,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
                 _twrSaid = true;
                 log("linked to The Wasteland Remembers: supply news forwarded");
             }
-            EconomyApi.Attach(_world, _names, _catalog);
+            EconomyApi.Attach(_world, _names, _catalog, _rebuilder);
             if (population != null)
             {
                 var siteByNode = new Dictionary<string, int>(StringComparer.Ordinal);

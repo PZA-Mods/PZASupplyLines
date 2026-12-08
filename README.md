@@ -1,6 +1,13 @@
 # PZA's Supply Lines (for Meitou)
 
-> **Version 0.10.0 (2026-12-08, BETA on the Steam Workshop, unlisted: https://steamcommunity.com/sharedfiles/filedetails/?id=3853017634; source: this repository): farms feed their region.** A town with a farm of
+> **Version 0.10.1 (2026-12-08, BETA on the Steam Workshop, unlisted: https://steamcommunity.com/sharedfiles/filedetails/?id=3853017634):
+> the ledger shows news and rebuilding; TWR's town impacts.** The Supply Ledger (Shift+U) gains a News tab (the last 50 events, newest
+> first) and a Rebuilding tab (each faction-held ruin's ruined buildings left, repairs, materials against the 12 a repair costs, the next
+> repair). With The Wasteland Remembers (WastelandApi 7): goods the player takes from a town's shops or stores leave its stores, and
+> townsfolk knocked out or killed cost the town a day / three days of their share of its making (setting "Thefts and townsfolk from TWR").
+> `EconomyApi` v3: `Ruins()`. Plan: `docs/standalone-payoffs-plan-2026-12-08.md`.
+>
+> **0.10.0 (2026-12-08): farms feed their region.** A town with a farm of
 > its faction within a caravan's reach restocks 40% of its need itself and the farm grows the rest; a faction with no farm feeds its towns
 > from its market towns; foraging below the floor is short rations (30% fed), so towns go hungry but never empty. Raiding a faction's farms
 > and caravans now starves its towns (`docs/supply-regions-2026-12-06.md`). `EconomyApi` v2 (2026-12-08):

@@ -35,6 +35,9 @@ public sealed class SupplySettings
     [Setting("News for The Wasteland Remembers", Hint = "Forwards supply shortages, raids, busts, sieges, and rebuilt settlements to TWR's bar talk and news board.")]
     public bool WastelandNews { get; set; } = true;
 
+    [Setting("Thefts and townsfolk from TWR", Hint = "With The Wasteland Remembers installed: goods you take from a town's shops or stores leave its stores, and townsfolk you knock out or kill cost the town their work.")]
+    public bool TwrImpacts { get; set; } = true;
+
     [Setting("Daily summary in log", Hint = "Writes one daily line to the log with active caravans, step time, and top food shortages.")]
     public bool DailyLog { get; set; } = true;
 }

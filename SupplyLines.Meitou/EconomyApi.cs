@@ -9,13 +9,14 @@ namespace PZA.SupplyLines.Meitou;
 /// </summary>
 public static class EconomyApi
 {
-    /// <summary>2 (0.10.0): <see cref="GoodOf"/>.</summary>
-    public const int Version = 2;
+    /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>.</summary>
+    public const int Version = 3;
     public const string CaravanTagPrefix = "pza.supply:";
 
     static SupplyWorld? s_world;
     static IReadOnlyDictionary<string, string>? s_names;
     static Game.ItemCatalog? s_catalog;
+    static RuinRebuilder? s_rebuilder;
     static long s_generation;
 
     internal static long NewWorld()
@@ -23,14 +24,50 @@ public static class EconomyApi
         s_world = null;
         s_names = null;
         s_catalog = null;
+        s_rebuilder = null;
         return ++s_generation;
     }
 
-    internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null)
+    internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null,
+        RuinRebuilder? rebuilder = null)
     {
         s_world = world;
         s_names = names;
         s_catalog = world == null ? null : catalog;
+        s_rebuilder = world == null ? null : rebuilder;
+    }
+
+    /// <summary>
+    /// v3 (0.10.1): faction-held ruins being rebuilt: Node, Name, Holder, RuinedLeft (buildings still ruined), Repaired (since the world
+    /// started), Materials (on hand), MaterialsPerBuilding, NextRepairHours (0 = as soon as it has the materials), Rebuilt (became a working
+    /// settlement). Empty when off.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyDictionary<string, object>> Ruins()
+    {
+        if (s_world is not { } w || s_rebuilder is not { } rb) return [];
+        try
+        {
+            var list = new List<IReadOnlyDictionary<string, object>>();
+            foreach (var (id, p) in rb.Progress)
+            {
+                if (w.Find(id) is not { } n) continue;
+                double next = p.Repaired > 0 ? Math.Max(0, p.LastRepairHour + rb.CooldownHours - w.Hours) : 0;
+                list.Add(new Dictionary<string, object>
+                {
+                    ["Node"] = id,
+                    ["Name"] = s_names != null && s_names.TryGetValue(id, out var nm) ? nm : id,
+                    ["Holder"] = n.Holder.Faction,
+                    ["RuinedLeft"] = p.RuinedLeft,
+                    ["Repaired"] = p.Repaired,
+                    ["Materials"] = n.Stock[(int)Good.Materials],
+                    ["MaterialsPerBuilding"] = rb.MaterialsPerBuilding,
+                    ["NextRepairHours"] = next,
+                    ["Rebuilt"] = p.Rebuilt,
+                });
+            }
+            return list;
+        }
+        catch (Exception) { return []; }
     }
 
     /// <summary>

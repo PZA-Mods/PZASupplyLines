@@ -20,7 +20,7 @@ static class Program
     [
         new("supply.step", 300, Step, fz =>
         {
-            foreach (var rule in new[] { "made", "eaten", "hungry", "spilled", "smithed", "consumed", "refused", "floored", "raided_to_floor", "raise_refused_at_floor", "forage_hungry" })
+            foreach (var rule in new[] { "made", "eaten", "hungry", "spilled", "smithed", "consumed", "refused", "floored", "raided_to_floor", "raise_refused_at_floor", "forage_hungry", "stolen", "work_lost" })
                 fz.Expect(fz.Counted(rule) > 0, $"rule '{rule}' never fired in {fz.Case} cases (a rule that never fires is a failed test)");
         }),
         new("supply.price", 20000, Price),
@@ -115,6 +115,19 @@ static class Program
                     if (!fz.Expect(!took && w.AllowedFood(n) >= floorN - 1e-9, $"{n.Id}: raising took food {foodN} -> {w.AllowedFood(n)} under the floor {floorN}")) return;
                     fz.Count("raise_refused_at_floor");
                 }
+            }
+            if (fz.Chance(0.04))                                       // 0.10.1: TWR's town impacts (a theft, townsfolk downed / killed)
+            {
+                var n = fz.Pick(w.Nodes);
+                var g = fz.Pick(Goods.All.ToArray());
+                double amt = fz.Chance(0.1) ? fz.Double() : fz.Range(0, 50);
+                double had = n.Stock[(int)g];
+                double took = w.ApplyTheft(fz.Chance(0.05) ? fz.Word() : n.Id, g, amt);
+                if (!fz.Expect(took >= 0 && took <= had + 1e-9 && double.IsFinite(took), $"{n.Id}: theft of {amt} {Goods.Key(g)} took {took} of {had}")) return;
+                if (took > 0) fz.Count("stolen");
+                double lostWork = w.ApplyWorkLost(n.Id, fz.Chance(0.1) ? fz.Int(-5, 100_000) : fz.Int(0, 20), fz.Chance(0.1) ? fz.Double() : fz.Range(0, 5), fz.Chance(0.5));
+                if (!fz.Expect(lostWork >= 0 && double.IsFinite(lostWork), $"{n.Id}: work lost {lostWork}")) return;
+                if (lostWork > 0) fz.Count("work_lost");
             }
             if (fz.Chance(0.03))                                       // a raid: it leaves the floor (0.9.1)
             {

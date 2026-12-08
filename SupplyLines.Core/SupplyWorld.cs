@@ -410,6 +410,36 @@ public sealed class SupplyWorld
     public double AddStock(string? node, string? key, double amount) =>
         Find(node) is { } n && Goods.TryParse(key, out var g) ? Put(n, g, amount, In) : 0;
 
+    /// <summary>0.10.1 (TWR's town impacts): the player took <paramref name="amount"/> of a good from a town's shops or stores. Up to what is
+    /// there, the floor included (a theft is not a faction paying for something); booked Out. Emits <c>goods_stolen</c>. Returns what went.</summary>
+    public double ApplyTheft(string? nodeId, Good g, double amount)
+    {
+        if (Find(nodeId) is not { } n || g == Good.Labour || !(amount > 0) || !double.IsFinite(amount)) return 0;
+        double took = Take(n, g, amount, Out);
+        if (took > 0) Emit("goods_stolen", n.Id, "", n.Holder.Faction, g, took);
+        return took;
+    }
+
+    /// <summary>0.10.1 (TWR's town impacts): <paramref name="people"/> townsfolk downed or killed lose the town their share of its making for
+    /// <paramref name="days"/> (a share = what the place makes a day over its people), taken from its stock of those goods, booked Lost.
+    /// Emits <c>townsfolk_downed</c> / <c>townsfolk_killed</c>. Returns the goods lost.</summary>
+    public double ApplyWorkLost(string? nodeId, int people, double days, bool killed)
+    {
+        if (Find(nodeId) is not { } n || people <= 0 || !(days > 0) || !double.IsFinite(days)) return 0;
+        int pop = Math.Max(1, n.Residents + n.Soldiers);
+        double share = Math.Min(1.0, (double)people / pop) * Math.Min(days, 30);
+        double lost = 0;
+        foreach (var g in Goods.All)
+        {
+            if (g is Good.Labour or Good.Arms or Good.Contraband) continue;
+            double rate = n.Make[(int)g];
+            if (!(rate > 0) || !double.IsFinite(rate)) continue;
+            lost += Take(n, g, rate * share, Lost);
+        }
+        Emit(killed ? "townsfolk_killed" : "townsfolk_downed", n.Id, "", n.Holder.Faction, Good.Grain, people);
+        return lost;
+    }
+
     /// <summary>Goods leaving to outside (the player buying, a raid's loot): up to what is there. Returns what came out.</summary>
     public double RemoveStock(string? node, string? key, double amount) =>
         Find(node) is { } n && Goods.TryParse(key, out var g) ? Take(n, g, amount, Out) : 0;

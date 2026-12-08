@@ -14,6 +14,10 @@ Tabs: Shortages & Prices, Caravans, Treasuries & Bases, Help. **No news, no rebu
 
 ## Steps, in order
 
+**Done in 0.10.1 (2026-12-08):** steps 1 and 2, and TWR's town impacts (WastelandApi 7, `TownImpacts`): thefts leave the town's
+stores (a food item is a day's meal, 0.05; anything else 1 a piece), townsfolk downed or killed cost the town 1 or 3 days of their share
+of its making. Not yet seen in game; TWR's build with TownImpacts is not released yet.
+
 1. **Ledger: News tab.** The last 50 events in plain words (the `Strings.NewsLine` texts TWR already gets): famines, raided caravans,
    cut roads, busts, sieges, raids, cleared lairs, repaired buildings, rebuilt settlements. Newest first, with the day. Small: the events
    and the texts exist.
