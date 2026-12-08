@@ -93,7 +93,7 @@ public class GameLayerTests
         Assert.Equal("town:10-rebirth-INGAME", baseNode.Id);
         Assert.Equal(PlaceKind.Base, baseNode.Kind);
         Assert.Equal(1.3, baseNode.Holder.FoodMult);
-        // 0.9.1: a farming place grows 2 x its own need (120 x 0.05 + 40 x 0.1 = 10 a day), split over its two farm lines
+        // 0.9.1, kept by 0.10 for a farm that feeds no other town: 2 x its own need (120 x 0.05 + 40 x 0.1 = 10 a day), over its two lines
         Assert.Equal(10.0, baseNode.Make[(int)Good.Grain], 9);
         Assert.Equal(10.0, baseNode.Make[(int)Good.Fruit], 9);
         Assert.Equal(0.2, baseNode.Make[(int)Good.Iron], 9);
@@ -256,5 +256,63 @@ public class GameLayerTests
         }
 
         Assert.True(bestMs < 0.2, $"Expected < 0.2 ms per step on 300 places, measured {bestMs:F4} ms");
+    }
+
+    // ---- 0.10 regions (user 2026-12-06): farms feed the towns of their faction within a caravan's reach ----
+
+    static PlaceSpec Spec(string id, TownType t, string faction, int res, double x, IEnumerable<Good>? farm = null, IEnumerable<Good>? shop = null) =>
+        new(id, id, (int)t, faction, false, ItemCatalog.DefaultCulture, res, 0, new HashSet<Good>(farm ?? []), new HashSet<Good>(shop ?? []),
+            false, false, false, false, x, 0);
+
+    [Fact]
+    public void Regions_a_farm_grows_for_the_towns_of_its_faction_in_reach()
+    {
+        var nodes = PlaceBuilder.BuildNodes([
+            Spec("farm", TownType.Village, SupplyLore.HolyNation, 20, 0, farm: [Good.Grain]),
+            Spec("town", TownType.Town, SupplyLore.HolyNation, 100, 50_000, shop: [Good.Grain]),
+        ]);
+        var farm = nodes.Single(n => n.Id == "town:farm");
+        var town = nodes.Single(n => n.Id == "town:town");
+        Assert.Equal(0.4 * 5, town.Make[(int)Good.Grain], 9);            // the town restocks 40% of its need (100 x 0.05) itself
+        Assert.Equal(0.6 * 5 * 1.25, farm.Feeds, 9);                       // the farm grows the rest, with a quarter to spare
+        Assert.Equal(1.25 * 1 + 0.6 * 5 * 1.25, farm.Make[(int)Good.Grain], 9);
+        Assert.Equal(1, PlaceBuilder.LastFedTowns);
+    }
+
+    [Fact]
+    public void Regions_a_town_out_of_reach_keeps_the_old_rule()
+    {
+        var nodes = PlaceBuilder.BuildNodes([
+            Spec("farm", TownType.Village, SupplyLore.HolyNation, 20, 0, farm: [Good.Grain]),
+            Spec("town", TownType.Town, SupplyLore.HolyNation, 100, 200_000, shop: [Good.Grain]),
+        ]);
+        Assert.Equal(5, nodes.Single(n => n.Id == "town:town").Make[(int)Good.Grain], 9);
+        Assert.Equal(0, nodes.Single(n => n.Id == "town:farm").Feeds);
+    }
+
+    [Fact]
+    public void Regions_a_faction_with_no_farm_feeds_its_towns_from_its_market_town()
+    {
+        var nodes = PlaceBuilder.BuildNodes([
+            Spec("capital", TownType.Town, SupplyLore.Shek, 100, 0, shop: [Good.Grain, Good.Meat]),
+            Spec("fort", TownType.Outpost, SupplyLore.Shek, 40, 30_000),
+        ]);
+        var capital = nodes.Single(n => n.Id == "town:capital");
+        var fort = nodes.Single(n => n.Id == "town:fort");
+        Assert.Equal(0, Goods.Food.Sum(l => fort.Make[(int)l]), 9);       // no shop, nothing of its own
+        Assert.Equal(0.6 * 2 * 1.25, capital.Feeds, 9);
+        Assert.Equal(5 + 0.6 * 2 * 1.25, capital.Make[(int)Good.Grain] + capital.Make[(int)Good.Meat], 9);
+        Assert.Equal(1, PlaceBuilder.LastMarketFactions);
+    }
+
+    [Fact]
+    public void Regions_off_is_every_place_for_itself()
+    {
+        var nodes = PlaceBuilder.BuildNodes([
+            Spec("farm", TownType.Village, SupplyLore.HolyNation, 20, 0, farm: [Good.Grain]),
+            Spec("town", TownType.Town, SupplyLore.HolyNation, 100, 50_000, shop: [Good.Grain]),
+        ], new SupplyConfig { Regions = false });
+        Assert.Equal(5, nodes.Single(n => n.Id == "town:town").Make[(int)Good.Grain], 9);
+        Assert.Equal(Math.Max(2.5 * 2, 2 * 1.0), nodes.Single(n => n.Id == "town:farm").Make[(int)Good.Grain], 9);
     }
 }

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- PZA's Supply Lines: A/B of Logistics Core #57's raid protocol on our world (author PZA, GPLv3 or later). Never shipped. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../SupplyLines.Core/SupplyLines.Core.csproj" />
+    <ProjectReference Include="../../SupplyLines.Meitou/SupplyLines.Meitou.csproj" />
+  </ItemGroup>
+</Project>

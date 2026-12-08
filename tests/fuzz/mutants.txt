@@ -314,3 +314,24 @@
 ===
         if (key == "food") return AllowedFood(n) >= amount && EatFood(n, amount, partial: false) > 0;   // above the floor only
 >>>
+
+@@ SL-forage-full | PZASupplyLines\SupplyLines.Core\SupplyWorld.cs | supply.step | foraged food is full meals again
+<<<
+                    n.Hunger += put * (1 - fed);   // 0.10: foraging is short rations; the town eats, but goes hungry
+===
+                    n.Hunger += 0;
+>>>
+
+@@ SL-region-surplus | PZASupplyLines\SupplyLines.Meitou\Game\PlaceBuilder.cs | supply.places | a farm grows its region's share twice over
+<<<
+                feeds[best] = feeds.GetValueOrDefault(best) + (1 - local) * t.Need * surplus;
+===
+                feeds[best] = feeds.GetValueOrDefault(best) + 2 * (1 - local) * t.Need * surplus;
+>>>
+
+@@ SL-region-local | PZASupplyLines\SupplyLines.Meitou\Game\PlaceBuilder.cs | supply.places | a fed town keeps restocking its whole need
+<<<
+                if (t.Shop.Count > 0 && local > 0) foreach (var l in t.Shop) t.Node.Make[(int)l] = local * t.Need / t.Shop.Count;
+===
+                if (t.Shop.Count > 0 && local > 0) foreach (var l in t.Shop) t.Node.Make[(int)l] = 0.9 * t.Need / t.Shop.Count;
+>>>

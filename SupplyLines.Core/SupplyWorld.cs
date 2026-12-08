@@ -72,7 +72,7 @@ public sealed class SupplyWorld
             Good.Arms => b + Cfg.CapDays * Cfg.SoldierArms * Math.Max(0, n.Soldiers),
             Good.Iron => b + Cfg.CapDays * Pos(n.Smithy),
             Good.Contraband => b,
-            _ => b + (n.Culture.Eats(g) ? Cfg.CapDays * FoodNeed(n) : 0),
+            _ => b + (n.Culture.Eats(g) ? Cfg.CapDays * FoodNeed(n) : 0) + FeedStore(n, g),
         };
         return c >= 0 && double.IsFinite(c) ? c : 0;
     }
@@ -80,6 +80,14 @@ public sealed class SupplyWorld
     /// <summary>Normal stock: half the cap. For food it is one allowed line's target, set against all the allowed lines together.</summary>
     public double Target(Node n, Good g) => 0.5 * Cap(n, g);
     public double FoodTarget(Node n) => 0.5 * FoodCap(n);
+    /// <summary>0.10: storage for the food a place grows for its region, in the lines it makes.</summary>
+    double FeedStore(Node n, Good g)
+    {
+        if (!(n.Feeds > 0) || !double.IsFinite(n.Feeds) || !(n.Make[(int)g] > 0) || !double.IsFinite(Cfg.FeedStoreDays)) return 0;
+        int lines = 0;
+        for (int l = 0; l < 5; l++) if (n.Make[l] > 0) lines++;
+        return Math.Max(0, Cfg.FeedStoreDays) * n.Feeds / Math.Max(1, lines);
+    }
     /// <summary>The subsistence floor: what a town always keeps of its own people's food (0 for a lair, fauna, nobody living there, or a
     /// floor of 0 days). Never above the food cap.</summary>
     public double FoodFloor(Node n)
@@ -198,7 +206,7 @@ public sealed class SupplyWorld
         double foodCapAdd = Cfg.CapDays * FoodNeed(n);
         for (int g = 0; g < 5; g++)
         {
-            double cap = b + (n.Culture.Eats((Good)g) ? foodCapAdd : 0);
+            double cap = b + (n.Culture.Eats((Good)g) ? foodCapAdd : 0) + FeedStore(n, (Good)g);
             if (!(cap >= 0 && double.IsFinite(cap))) cap = 0;
             if (n.Stock[g] > cap) { Lost[g] += n.Stock[g] - cap; n.Stock[g] = cap; }
         }
@@ -281,7 +289,13 @@ public sealed class SupplyWorld
                 foreach (var l in Goods.Food) if (n.Culture.Eats(l) && n.Make[(int)l] > 0) { line = l; break; }
                 foreach (var l in Goods.Food) if (line == null && n.Culture.Eats(l)) line = l;
                 double put = line is Good g ? Put(n, g, floor - have, Made) : 0;   // FoodFloor is 0 when no line is eaten
-                if (put > 0) { FloorTopUps++; FloorFood += put; }
+                if (put > 0)
+                {
+                    FloorTopUps++;
+                    FloorFood += put;
+                    double fed = double.IsFinite(Cfg.ForageFed) ? Math.Clamp(Cfg.ForageFed, 0, 1) : 1;
+                    n.Hunger += put * (1 - fed);   // 0.10: foraging is short rations; the town eats, but goes hungry
+                }
             }
         }
 

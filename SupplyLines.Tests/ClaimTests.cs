@@ -96,6 +96,8 @@ public class ClaimTests
                 if (h % 24 == 23) foreach (var g in Goods.All) Assert.True(w.LedgerError(g) <= SupplyWorld.LedgerTolerance, $"seed {seed} day {h / 24} ledger {Goods.Key(g)} off by {w.LedgerError(g)}");
             }
             Assert.True(w.FloorTopUps > 0, $"seed {seed}: the floor never fired (a rule that never fires is a failed test)");
+            // 0.10: foraging is short rations: what the floor handed out shows partly as hunger
+            Assert.True(w.Nodes.Sum(n => n.Hunger) >= (1 - w.Cfg.ForageFed) * w.FloorFood - 1e-6, $"seed {seed}: hunger {w.Nodes.Sum(n => n.Hunger)} under half the foraged {w.FloorFood}");
         }
     }
 

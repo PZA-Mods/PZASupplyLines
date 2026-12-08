@@ -1,6 +1,6 @@
 {
   "id": "pza.supplylines",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "gameVersion": ">=0.23.0",
   "apiVersion": 2,
   "assemblies": ["PZA.SupplyLines.Core.dll", "SupplyLines.Meitou.dll"],

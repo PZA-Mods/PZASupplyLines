@@ -60,6 +60,7 @@ public static class PlaceBuilder
     {
         cfg ??= new SupplyConfig();
         var nodes = new List<Node>();
+        var food = new List<(Node Node, List<Good> Farm, List<Good> Shop, double Need)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var s in specs)
         {
@@ -105,6 +106,7 @@ public static class PlaceBuilder
                     double total = cfg.ShopNeedMult * need;
                     if (total > 0 && double.IsFinite(total)) foreach (var l in shopLines) node.Make[(int)l] = total / shopLines.Count;
                 }
+                if (double.IsFinite(need)) food.Add((node, lines, shopLines, need));
 
                 // Iron and Materials (design section 2: 2.0 at mine/quarry, 0.2 / 0.5 at a base)
                 if (s.HasIronMine) node.Make[(int)Good.Iron] = 2.0;
@@ -122,8 +124,68 @@ public static class PlaceBuilder
 
             nodes.Add(node);
         }
+        if (cfg.Regions) Regionalize(food, cfg);
         return nodes;
     }
+
+    /// <summary>Points of the region pass, counted so a run can show it fired.</summary>
+    public static int LastFedTowns, LastSources, LastMarketFactions;
+
+    /// <summary>
+    /// 0.10 (regions): farms feed the towns of their faction within a caravan's reach. Sources are a faction's farming places, or, for a
+    /// faction with none, its bases with a food shop (the capital supplies the kingdom). Each other eating place of the faction whose people
+    /// eat a line its nearest source in reach makes restocks only <see cref="SupplyConfig.RegionLocalShare"/> of its need itself (in its own
+    /// shop lines; nothing without a shop), and that source grows the rest times <see cref="SupplyConfig.RegionSurplus"/> (<see cref="Node.Feeds"/>).
+    /// A source that feeds others keeps <see cref="SupplyConfig.FarmOwnMult"/> times its own need; a source feeding nobody and a place with
+    /// no source in reach keep 0.9.1's rule.
+    /// </summary>
+    static void Regionalize(List<(Node Node, List<Good> Farm, List<Good> Shop, double Need)> food, SupplyConfig cfg)
+    {
+        LastFedTowns = 0; LastSources = 0; LastMarketFactions = 0;
+        double reach2 = cfg.MaxRouteCost * cfg.MaxRouteCost;
+        if (!(reach2 > 0) || !double.IsFinite(reach2)) return;
+        double local = double.IsFinite(cfg.RegionLocalShare) ? Math.Clamp(cfg.RegionLocalShare, 0, 1) : 1;
+        double surplus = double.IsFinite(cfg.RegionSurplus) ? Math.Clamp(cfg.RegionSurplus, 0, 10) : 1;
+        double own = double.IsFinite(cfg.FarmOwnMult) ? Math.Clamp(cfg.FarmOwnMult, 0, 10) : 1;
+        foreach (var group in food.Where(f => f.Need > 0).GroupBy(f => f.Node.Holder.Faction, StringComparer.Ordinal))
+        {
+            var all = group.ToList();
+            var sources = all.Where(f => f.Farm.Count > 0).ToList();
+            bool market = sources.Count == 0;
+            if (market) sources = all.Where(f => f.Node.Kind == PlaceKind.Base && f.Shop.Count > 0).ToList();
+            if (sources.Count == 0) continue;
+            if (market) LastMarketFactions++;
+            var feeds = new Dictionary<Node, double>();
+            foreach (var t in all)
+            {
+                if (sources.Any(x => ReferenceEquals(x.Node, t.Node))) continue;
+                var best = sources
+                    .Where(x => (market ? x.Shop : x.Farm).Any(t.Node.Culture.Eats))
+                    .Select(x => (Src: x, D2: Sq(x.Node.X - t.Node.X) + Sq(x.Node.Z - t.Node.Z)))
+                    .Where(x => x.D2 <= reach2).OrderBy(x => x.D2).Select(x => x.Src.Node).FirstOrDefault();
+                if (best == null) continue;
+                for (int l = 0; l < 5; l++) t.Node.Make[l] = 0;
+                if (t.Shop.Count > 0 && local > 0) foreach (var l in t.Shop) t.Node.Make[(int)l] = local * t.Need / t.Shop.Count;
+                feeds[best] = feeds.GetValueOrDefault(best) + (1 - local) * t.Need * surplus;
+                LastFedTowns++;
+            }
+            foreach (var x in sources)
+            {
+                double extra = feeds.GetValueOrDefault(x.Node);
+                if (!(extra > 0)) continue;                                       // feeds nobody: 0.9.1's rule stands
+                var lines = market ? x.Shop : x.Farm;
+                double ownMake = market ? cfg.ShopNeedMult * x.Need : own * x.Need;
+                double total = ownMake + extra;
+                LastSources++;
+                if (!(total > 0) || !double.IsFinite(total)) continue;
+                for (int l = 0; l < 5; l++) x.Node.Make[l] = 0;
+                foreach (var l in lines) x.Node.Make[(int)l] = total / lines.Count;
+                x.Node.Feeds = extra;
+            }
+        }
+    }
+
+    static double Sq(double v) => v * v;
 }
 
 /// <summary>Reads live <see cref="PopulationData"/> into <see cref="PlaceSpec"/>s and tracks town metadata.</summary>

@@ -87,6 +87,9 @@ public sealed class Node(string id, PlaceKind kind, Profile holder, Culture cult
     public readonly double[] Stock = new double[Goods.Count];
     /// <summary>Food that was needed and not there, in total.</summary>
     public double Hunger { get; set; }
+    /// <summary>0.10 (regions): food a day this place grows or buys in for the other towns of its faction within a caravan's reach. Set when
+    /// the places are built (never saved); gives the place storage for that food (<see cref="SupplyConfig.FeedStoreDays"/>).</summary>
+    public double Feeds { get; set; }
     /// <summary>Layer 4: town treasury in cats (conserved across trades; sinks into wages and civic upkeep).</summary>
     public double Treasury { get; set; }
     /// <summary>Layer 4: true when this place is a player-built outpost joined to the road network.</summary>
@@ -109,6 +112,17 @@ public sealed class SupplyConfig
     /// <summary>0.9.1 (the 12-04 food-balance fix): a farming place grows this many times its own need; a place with a food shop and no farm
     /// restocks this many times its need in the lines its shop sells and its people eat.</summary>
     public double FarmNeedMult = 2.0, ShopNeedMult = 1.0;
+    /// <summary>0.10 (regions, user 2026-12-06 "build this out"): farms feed their region. A town with a farm of its faction within a
+    /// caravan's reach (<see cref="MaxRouteCost"/>) restocks only <see cref="RegionLocalShare"/> of its need itself; the nearest such farm
+    /// grows the rest times <see cref="RegionSurplus"/>, and caravans carry it. A faction with no farm feeds its towns from its market
+    /// towns (bases with a food shop: the capital supplies the kingdom). Off: 0.9.1's every place for itself.</summary>
+    public bool Regions = true;
+    public double RegionLocalShare = 0.4, RegionSurplus = 1.25, FarmOwnMult = 1.25;
+    /// <summary>Days of the food a place grows for its region it can store.</summary>
+    public double FeedStoreDays = 10;
+    /// <summary>0.10: foraged food (the subsistence floor) is short rations: a town below its floor still eats and never empties, but only
+    /// this share of it feeds; the rest counts as hunger (the desert forages poorly). 1 = full meals (0.9.1). 0.3 from the 12-06 A/B.</summary>
+    public double ForageFed = 0.3;
     public double CapBase = 50, CapResource = 25, CapTerritory = 15, CapLair = 0;
     public double LabourPerSlave = 0.02, LabourMax = 0.5, SlaveLossPerDay = 0.02, LabourCap = 60;
     public PriceCurve Ordinary = new(0.60, 2.20);

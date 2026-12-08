@@ -1,6 +1,12 @@
 # PZA's Supply Lines (for Meitou)
 
-> **Version 0.9.1 (2026-12-05, not released yet): nobody starves.** People counted as the game spawns them (0.9.0 counted
+> **Version 0.10.0 (2026-12-08, BETA on the Steam Workshop, unlisted: https://steamcommunity.com/sharedfiles/filedetails/?id=3853017634; source: this repository): farms feed their region.** A town with a farm of
+> its faction within a caravan's reach restocks 40% of its need itself and the farm grows the rest; a faction with no farm feeds its towns
+> from its market towns; foraging below the floor is short rations (30% fed), so towns go hungry but never empty. Raiding a faction's farms
+> and caravans now starves its towns (`docs/supply-regions-2026-12-06.md`). `EconomyApi` v2 (2026-12-08):
+> `GoodOf(itemId)` says how an item record counts ("food.grain", "arms"...; null if not counted), for TWR's thefts.
+>
+> **0.9.1 (2026-12-05): nobody starves.** People counted as the game spawns them (0.9.0 counted
 > about 4x too many), farms grow 2x and food shops restock 1x their town's own need, and every town keeps a 2-day subsistence floor that
 > raids and Dustlife's raising can't take (`docs/no-starvation-2026-12-05.md`).
 >

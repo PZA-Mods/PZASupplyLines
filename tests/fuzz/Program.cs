@@ -20,7 +20,7 @@ static class Program
     [
         new("supply.step", 300, Step, fz =>
         {
-            foreach (var rule in new[] { "made", "eaten", "hungry", "spilled", "smithed", "consumed", "refused", "floored", "raided_to_floor", "raise_refused_at_floor" })
+            foreach (var rule in new[] { "made", "eaten", "hungry", "spilled", "smithed", "consumed", "refused", "floored", "raided_to_floor", "raise_refused_at_floor", "forage_hungry" })
                 fz.Expect(fz.Counted(rule) > 0, $"rule '{rule}' never fired in {fz.Case} cases (a rule that never fires is a failed test)");
         }),
         new("supply.price", 20000, Price),
@@ -33,7 +33,7 @@ static class Program
         }),
         new("supply.places", 1000, Places, fz =>
         {
-            foreach (var rule in new[] { "built", "skipped_lair", "switched", "same_holder" })
+            foreach (var rule in new[] { "built", "skipped_lair", "switched", "same_holder", "region_fed", "region_town" })
                 fz.Expect(fz.Counted(rule) > 0, $"rule '{rule}' never fired in {fz.Case} cases");
         }),
         new("supply.savehook", 1500, SaveHook, fz =>
@@ -128,6 +128,7 @@ static class Program
             double made = w.Made.Sum(), used = w.Used.Sum(), lost = w.Lost.Sum(), hunger = w.Nodes.Sum(n => n.Hunger);
             double arms0 = w.Made[(int)Good.Arms], iron0 = w.Used[(int)Good.Iron];
             long tops = w.FloorTopUps;
+            double forage0 = w.FloorFood;
             double hours = fz.Chance(0.02) ? fz.Pick(OddHours) : fz.Pick(new[] { 1.0, 1, 1, 0.25, 6, 24 });
             w.Step(hours);
             if (w.FloorTopUps > tops) fz.Count("floored");
@@ -138,6 +139,13 @@ static class Program
             if (w.Used.Sum() > used) fz.Count("eaten");
             if (w.Lost.Sum() > lost) fz.Count("spilled");
             if (w.Nodes.Sum(n => n.Hunger) > hunger) fz.Count("hungry");
+            double foraged = w.FloorFood - forage0;                    // 0.10: foraged food is short rations: the rest shows as hunger
+            if (foraged > 1e-9)
+            {
+                double fed = Math.Clamp(w.Cfg.ForageFed, 0, 1);
+                if (!fz.Expect(w.Nodes.Sum(n => n.Hunger) - hunger >= (1 - fed) * foraged - 1e-6, $"foraged {foraged} but hunger rose only {w.Nodes.Sum(n => n.Hunger) - hunger}")) return;
+                fz.Count("forage_hungry");
+            }
             double arms = w.Made[(int)Good.Arms] - arms0, iron = w.Used[(int)Good.Iron] - iron0;
             if (arms > 0) fz.Count("smithed");
             if (!fz.Expect(arms <= 2 * iron + 1e-9, $"{arms} arms from {iron} iron")) return;
@@ -309,12 +317,37 @@ static class Program
             int sol = fz.Chance(0.15) ? fz.Int(-50, 50_000) : fz.Int(0, 100);
             var farmFood = Goods.Food.Where(_ => fz.Chance(0.25)).ToHashSet();
             var shopFood = Goods.Food.Where(_ => fz.Chance(0.35)).ToHashSet();
-            specs.Add(new PlaceSpec(id, $"Place {i}", tt, holder, isFauna, culture, res, sol, farmFood, shopFood, fz.Chance(0.2), fz.Chance(0.2), fz.Chance(0.4), fz.Chance(0.15)));
+            double x = fz.Chance(0.05) ? fz.Pick(PzaFuzz.NastyDoubles) : fz.Range(0, 300_000), z = fz.Range(0, 300_000);
+            specs.Add(new PlaceSpec(id, $"Place {i}", tt, holder, isFauna, culture, res, sol, farmFood, shopFood, fz.Chance(0.2), fz.Chance(0.2), fz.Chance(0.4), fz.Chance(0.15), x, z));
             if (id.Length > 0 && holder == null && tt is 0 or 8 or 10) fz.Count("skipped_lair");
         }
 
         var nodes = PlaceBuilder.BuildNodes(specs);
         var w = new SupplyWorld(nodes);
+        // 0.10 regions: a faction's farms never grow more for others than its other towns' share times the surplus, and a town with a farm of
+        // its faction in reach whose line it eats restocks no more than its local share itself
+        var cfg0 = w.Cfg;
+        double reach2 = cfg0.MaxRouteCost * cfg0.MaxRouteCost;
+        foreach (var g in w.Nodes.Where(n => !n.Holder.Fauna && n.Kind != PlaceKind.Lair && !string.IsNullOrEmpty(n.Holder.Faction)).GroupBy(n => n.Holder.Faction))
+        {
+            var e = g.Where(n => w.FoodNeed(n) > 0).ToList();
+            double feeds = e.Sum(n => n.Feeds), others = e.Where(n => n.Feeds <= 0).Sum(w.FoodNeed);
+            if (feeds > 0) fz.Count("region_fed");
+            if (!fz.Expect(feeds <= (1 - cfg0.RegionLocalShare) * cfg0.RegionSurplus * others + 1e-6, $"faction {g.Key} feeds {feeds} for others needing {others}")) return;
+            foreach (var t in e)
+            {
+                double make = Goods.Food.Sum(l => t.Make[(int)l]);
+                if (!fz.Expect(t.Feeds <= 0 || make >= t.Feeds - 1e-9, $"{t.Id} feeds {t.Feeds} but makes {make}")) return;
+                var farm = e.FirstOrDefault(f => !ReferenceEquals(f, t) && f.Feeds > 0 && Goods.Food.Any(l => f.Make[(int)l] > 0 && t.Culture.Eats(l))
+                    && (f.X - t.X) * (f.X - t.X) + (f.Z - t.Z) * (f.Z - t.Z) <= reach2);
+                bool source = t.Feeds > 0;
+                if (farm != null && !source && make < w.FoodNeed(t) * 1.0001)
+                {
+                    fz.Count("region_town");
+                    if (!fz.Expect(make <= cfg0.RegionLocalShare * w.FoodNeed(t) + 1e-9, $"{t.Id} restocks {make} of its need {w.FoodNeed(t)} with a farm in reach")) return;
+                }
+            }
+        }
         var ids = new HashSet<string>(StringComparer.Ordinal);
         foreach (var node in w.Nodes)
         {

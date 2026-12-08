@@ -182,7 +182,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
                 _twrSaid = true;
                 log("linked to The Wasteland Remembers: supply news forwarded");
             }
-            EconomyApi.Attach(_world, _names);
+            EconomyApi.Attach(_world, _names, _catalog);
             if (population != null)
             {
                 var siteByNode = new Dictionary<string, int>(StringComparer.Ordinal);

@@ -9,6 +9,8 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
+    <!-- 2026-12-08: no build folder in the shipped DLLs (the PDB path and source paths read PZASupplyLines/...) -->
+    <PathMap>$(MSBuildThisFileDirectory)=PZASupplyLines/</PathMap>
     <MeitouEngineDir Condition="'$(MeitouEngineDir)' == ''">$(MSBuildThisFileDirectory)engine/</MeitouEngineDir>
   </PropertyGroup>
 

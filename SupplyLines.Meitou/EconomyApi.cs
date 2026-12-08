@@ -9,24 +9,39 @@ namespace PZA.SupplyLines.Meitou;
 /// </summary>
 public static class EconomyApi
 {
-    public const int Version = 1;
+    /// <summary>2 (0.10.0): <see cref="GoodOf"/>.</summary>
+    public const int Version = 2;
     public const string CaravanTagPrefix = "pza.supply:";
 
     static SupplyWorld? s_world;
     static IReadOnlyDictionary<string, string>? s_names;
+    static Game.ItemCatalog? s_catalog;
     static long s_generation;
 
     internal static long NewWorld()
     {
         s_world = null;
         s_names = null;
+        s_catalog = null;
         return ++s_generation;
     }
 
-    internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names)
+    internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null)
     {
         s_world = world;
         s_names = names;
+        s_catalog = world == null ? null : catalog;
+    }
+
+    /// <summary>
+    /// v2: how an item record counts in Supply Lines: its good's key ("food.grain", "arms", "materials", "iron", "contraband"...), or null
+    /// for an item Supply Lines doesn't count (or when it is off). For other mods that report what was taken (TWR's thefts), so they never
+    /// keep their own item table.
+    /// </summary>
+    public static string? GoodOf(string? itemId)
+    {
+        try { return s_catalog?.Classify(itemId) is { } g ? Goods.Key(g) : null; }
+        catch (Exception) { return null; }
     }
 
     public static long Generation => s_generation;

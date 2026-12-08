@@ -219,4 +219,40 @@ public class CaravanClaimTests
             EconomyApi.Attach(null, null);
         }
     }
+
+    /// <summary>EconomyApi v2: GoodOf maps an item record to its good's key; null for an item Supply Lines doesn't count, and when off.</summary>
+    [Fact]
+    public void EconomyApi_v2_GoodOf_maps_items_to_goods()
+    {
+        EconomyApi.NewWorld();
+        Assert.True(EconomyApi.Version >= 2);
+        Assert.Null(EconomyApi.GoodOf("katana"));                         // off: no answer
+        var cat = PZA.SupplyLines.Meitou.Game.ItemCatalog.Build(
+            [
+                new("bread", "Bread", PZA.SupplyLines.Meitou.Game.ItemCatalog.RecordTypeItem, PZA.SupplyLines.Meitou.Game.ItemCatalog.ItemFunctionFood, PZA.SupplyLines.Meitou.Game.ItemCatalog.ItemFunctionFood, 60, ["wheat"]),
+                new("wheat", "Wheatstraw", PZA.SupplyLines.Meitou.Game.ItemCatalog.RecordTypeItem, 0, 0, 1, []),
+                new("katana", "Katana", PZA.SupplyLines.Meitou.Game.ItemCatalog.RecordTypeWeapon, 5, 5, 1, []),
+            ],
+            [new(1, 6, true, "wheat", [])],
+            []);
+        var w = RandomWorld.Make(5, 4);
+        EconomyApi.Attach(w, null, cat);
+        try
+        {
+            foreach (var id in new[] { "bread", "katana" })
+            {
+                var g = cat.Classify(id);
+                Assert.NotNull(g);
+                Assert.Equal(Goods.Key(g!.Value), EconomyApi.GoodOf(id));
+            }
+            Assert.Equal("arms", EconomyApi.GoodOf("katana"));
+            Assert.Null(EconomyApi.GoodOf("no-such-item"));
+            Assert.Null(EconomyApi.GoodOf(null));
+        }
+        finally
+        {
+            EconomyApi.Attach(null, null);
+        }
+        Assert.Null(EconomyApi.GoodOf("katana"));                         // detached again
+    }
 }
