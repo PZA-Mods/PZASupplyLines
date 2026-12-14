@@ -16,7 +16,7 @@ namespace PZA.SupplyLines.Meitou;
 /// adjusts shop prices through <see cref="ITradePriceFilter"/>, saves through <see cref="IModSaveData"/>, and logs one
 /// food-shortage summary line per game day.
 /// </summary>
-public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? population, SupplySettings settings, Action<string> log)
+public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSystem? population, SupplySettings settings, Action<string> log, PzaSwitch? admin = null)
     : ITickSystem, ITradePriceFilter, ITradeObserver, IModSaveData, IStateHashed
 {
     public SupplyLinesSystem(PopulationData data, PopulationSystem? population, Action<string> log)
@@ -34,6 +34,10 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
     readonly ComposerLink _composer = new();
     readonly WastelandLink _twr = new();
     readonly TownImpactsLink _impacts = new();
+    readonly TownFed _townFed = new();
+    EngineHungryTownsfolk? _hungry;
+    bool _hungryOn;
+    readonly ChronicleLink _chronicle = new();
     readonly List<Vector2> _playerPos = [];
     CaravanSquads? _caravanSquads;
     EngineCaravanSquads? _caravanHost;
@@ -41,6 +45,11 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
     EngineRuinHost? _ruinHost;
     readonly PurseScaler _purseScaler = new();
     EnginePurseScaler? _purseHost;
+    readonly FoodShelves _shelves = new();
+    /// <summary>0.10.4: the refugees and their save section, shared with <see cref="RefugeeSaveSystem"/>.</summary>
+    public RefugeeStore RefugeeStore { get; init; } = new();
+    Refugees _refugees => RefugeeStore.Refugees;
+    EngineFoodShelves? _shelfHost;
     readonly PlayerBaseSync _playerBaseSync = new();
     EnginePlayerBases? _playerBaseHost;
     long _lastNewsSeq;
@@ -59,7 +68,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
 
     public void SlowWorld(World world)
     {
-        if (!settings.Enabled || _failed) return;
+        if (!settings.Enabled || admin?.Off == true || _failed) return;
         if (_world == null)
         {
             Start(world);
@@ -84,6 +93,9 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
         long t0 = Stopwatch.GetTimestamp();
         for (int i = 0; i < steps; i++) _world.Step(1.0);
         _lastStepMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds / steps;
+        _townFed.Update(_world, steps);
+        MoveRefugees(steps);
+        HungryTownsfolk();
         _lastHour = Math.Floor(hours);
 
         EngineCaravanSquads.FillPlayerPositions(world, data, _playerPos);
@@ -95,6 +107,9 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
 
         if (settings.PurseScaling && _purseHost != null)
             _purseScaler.Step(_world, _purseHost);
+
+        if (settings.FoodShelves && _shelfHost != null)
+            _shelves.Step(id => _townFed.Fed(id), _shelfHost);              // 0.10.3: a hungry town's food shops restock less food
 
         if (_playerBaseHost != null)
             _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);
@@ -109,7 +124,44 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
             _summaryDay = day;
             _impacts.Retry();                                              // TWR may load after the world starts: try binding once a day
             if (!first && settings.DailyLog && _impacts.Bound) log(_impacts.Summary());
+            if (!first && settings.DailyLog && settings.FoodShelves && _shelfHost != null) log(_shelves.Summary());
+            if (!first && settings.DailyLog && settings.Refugees) log(RefugeeReport());
             if (!first && settings.DailyLog) log(DailyReadout.Format(_world, _names, day, _lastStepMs));
+            _chronicle.PushDailySnapshots(_world, _names, Math.Max(1, day + 1));
+        }
+    }
+
+    /// <summary>0.10.4: hungry towns send people to fed towns of their faction, and they come home (core <see cref="Refugees"/>).</summary>
+    void MoveRefugees(int hours)
+    {
+        if (_world == null) return;
+        if (settings.Refugees) _refugees.Step(_world, id => _townFed.Fed(id), hours);
+        else if (_refugees.Flights.Count > 0) log($"refugees off: {_refugees.SendAllHome(_world)} people sent home");
+    }
+
+    string RefugeeReport()
+    {
+        var parts = new List<string> { _refugees.Summary() };
+        foreach (var f in _refugees.Flights)
+            parts.Add($"{f.People} from {NameOf(f.From)} living in {NameOf(f.To)} since day {(int)(f.LeftHour / 24) + 1}");
+        return string.Join("; ", parts);
+    }
+
+    string NameOf(string id) => _names.TryGetValue(id, out var n) && n.Length > 0 ? n : id;
+
+    /// <summary>0.10.2: a town that has eaten poorly lately holds its own people at a hungry level (EngineHungryTownsfolk).</summary>
+    void HungryTownsfolk()
+    {
+        if (_hungry == null) return;
+        if (settings.HungryTownsfolk)
+        {
+            _hungry.Apply(id => TownFed.Level(_townFed.Fed(id)));
+            _hungryOn = true;
+        }
+        else if (_hungryOn)
+        {
+            _hungry.ReleaseAll();
+            _hungryOn = false;
         }
     }
 
@@ -174,6 +226,10 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
             _world.Roads = RoadBuilder.Build(data, _world);
 
             bool loaded = SupplySave.TryLoad(_world, _pendingSave, _captureOverflow, log);
+            SupplySave.TryLoadRefugees(_refugees, loaded ? RefugeeStore.Pending : null, log);  // a reseeded world starts with nobody away
+            RefugeeStore.Pending = null;
+            RefugeeStore.Started = true;
+            if (_refugees.Flights.Count > 0) log($"refugees: {_refugees.Reapply(_world)} people back with their hosts after the load");
             _pendingSave = null;
             _captureOverflow = false;
 
@@ -181,8 +237,15 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
             _ruinHost = new EngineRuinHost(world, data);
             _rebuilder.Reset();
             _impacts.Reset();
+            _townFed.Reset();
+            _hungry?.ReleaseAll();
+            _hungry = new EngineHungryTownsfolk(world, _siteNodeIds);
+            _hungryOn = false;
             _purseHost = new EnginePurseScaler(world, _siteNodeIds);
             _purseScaler.Reset();
+            _shelves.Reset();
+            var shelfCat = _catalog;
+            _shelfHost = shelfCat == null ? null : new EngineFoodShelves(world, _siteNodeIds, id => shelfCat.Classify(id), _playerPos);
             _playerBaseHost = new EnginePlayerBases(world);
             _playerBaseSync.Reset();
             _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);
@@ -196,7 +259,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
                 _twrSaid = true;
                 log("linked to The Wasteland Remembers: supply news forwarded");
             }
-            EconomyApi.Attach(_world, _names, _catalog, _rebuilder);
+            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed);
             if (population != null)
             {
                 var siteByNode = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -231,7 +294,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
     /// <summary>Layer 3 price filter: one lookup, pure read, zero allocations, never throws or returns negative.</summary>
     public long Price(World world, in TradeDeal deal, long price)
     {
-        if (!settings.Enabled || !settings.DynamicPrices || _world == null || _catalog == null || price <= 0) return price;
+        if (!settings.Enabled || admin?.Off == true || !settings.DynamicPrices || _world == null || _catalog == null || price <= 0) return price;
         string? nodeId = ResolveTradeNode(world, deal.ShopSquad, deal.Customer);
         return SupplyTrade.ApplyPrice(_world, _catalog, nodeId, deal.Record, price);
     }
@@ -239,7 +302,7 @@ public sealed class SupplyLinesSystem(PopulationData data, PopulationSystem? pop
     /// <summary>Layer 3 trade observer (Meitou >= 0.23.0): feeds player window buys/sells back into town stock; ignores buy-backs and NPC shopping.</summary>
     public void Traded(World world, in TradeSale sale)
     {
-        if (!settings.Enabled || !settings.DynamicPrices || _world == null || _catalog == null || sale.Buyback || sale.Units <= 0) return;
+        if (!settings.Enabled || admin?.Off == true || !settings.DynamicPrices || _world == null || _catalog == null || sale.Buyback || sale.Units <= 0) return;
         if (sale.Kind is not (TradeSaleKind.WindowBuy or TradeSaleKind.WindowSell)) return;
         bool playerSells = sale.Kind == TradeSaleKind.WindowSell;
         var shopParty = playerSells ? sale.Buyer : sale.Seller;

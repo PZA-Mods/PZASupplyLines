@@ -1,5 +1,6 @@
 // PZA's Supply Lines for Meitou: mod entry. Author: PZA. Licence: GPLv3 or later.
 using System.Reflection;
+using System.Runtime.Loader;
 using Meitou.Modding;
 using Meitou.Simulation;
 using Meitou.Simulation.Population;
@@ -24,7 +25,12 @@ public sealed class SupplyLinesMod : IMod
         context.Log(Strings.Loaded(version));
         var settings = new SupplySettings();
         context.AddSettings(settings);
-        context.AddSystem(SystemName, b => new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log), SystemAnchor.AfterPart(StandardParts.Trade));
+        var refugees = new RefugeeStore();
+        var admin = new PzaSwitch();
+        context.AddSystem("supply-admin", _ => { admin.Off = false; return admin; }, SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddSystem(SystemName, b => new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = refugees },
+            SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddSystem(RefugeeSaveSystem.Name, _ => new RefugeeSaveSystem(refugees), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddDebugCommand("Supply Lines: readout (/supply)", _ => MoonscriptLink.Readout(8));
         context.AddDebugCommand("Supply Lines: open / close ledger (Shift+U)", _ => { SupplyLedgerWindow.Toggle(); return "ledger"; });
 
@@ -34,8 +40,34 @@ public sealed class SupplyLinesMod : IMod
         SupplyKeys.Install(context.Harmony, context.Log);
         SupplyKeys.Pressed = SupplyLedgerWindow.Toggle;
 
+        if (!PzaAdmin.AddConsole(context, Strings.AdminUsage, "Supply Lines: status and admin commands",
+                call => PzaAdmin.Console(call, SupplyLinesSystem.AdminSubcommands, Strings.AdminHelp,
+                    () => SupplyLinesSystem.LocalStatus(version, call.Tick, call.Extras))))
+            context.Log("console: this Meitou has no mod console commands (0.25.0 adds them)");
+
+        // Multiplayer: the server sends the ledger to its players, on a Meitou with networked mod data (0.27.1 nightlies)
+        if (NetApi(context))
+        {
+            try { RegisterNet(context); }
+            catch (Exception e) when (e is not OutOfMemoryException) { context.Log($"multiplayer: players can't reach Supply Lines on a server ({e.Message})"); }
+        }
+        else context.Log("multiplayer: this Meitou has no networked mod API; the ledger and admin commands are single player only");
+
         // Optional Moonscript economy.read capability (declared optional in meitou.json)
         object? moon = context.HasDependency(MoonscriptId) ? context.Dependency<object>(MoonscriptId) : null;
         if (moon != null) MoonscriptLink.TryRegister(moon, context.Log);
+    }
+
+    static bool NetApi(ModContext context) => context.GetType().GetMethod("RegisterSnapshotExtra") is not null;
+
+    /// <summary>
+    /// SupplyLines.Net.dll (in this mod's folder, built against a Meitou with the API) does the registering. It references this
+    /// assembly, so it is loaded by name into this mod's load context.
+    /// </summary>
+    static void RegisterNet(ModContext context)
+    {
+        var self = typeof(SupplyLinesMod).Assembly;
+        var net = AssemblyLoadContext.GetLoadContext(self)!.LoadFromAssemblyName(new AssemblyName("SupplyLines.Net"));
+        net.GetType("PZA.SupplyLines.Meitou.Net.Hook", throwOnError: true)!.GetMethod("Register")!.Invoke(null, [context]);
     }
 }

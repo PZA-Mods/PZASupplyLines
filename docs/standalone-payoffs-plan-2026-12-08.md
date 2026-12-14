@@ -18,6 +18,21 @@ Tabs: Shortages & Prices, Caravans, Treasuries & Bases, Help. **No news, no rebu
 stores (a food item is a day's meal, 0.05; anything else 1 a piece), townsfolk downed or killed cost the town 1 or 3 days of their share
 of its making. Not yet seen in game; TWR's build with TownImpacts is not released yet.
 
+**Done in 0.10.2 (2026-12-08):** step 3, hungry townsfolk, through `CharacterCold.FedTo` (the game feeds NPCs for free up to a level;
+a code mod's level comes first). A town's people drift down to their level and stay there; the lowest is 0.9, under "really hungry"
+(1.25) and well above starved (0.1). No faster drain (`INeedRateFilter` exists if it shows too slowly in game). Not yet seen in game.
+
+**Done in 0.10.3 (2026-12-12):** step 4. Meitou has no hook that lets a mod change a restock's fill (its item-created observer, kind
+`ShopStock`, may only tag items), so Supply Lines watches each shop's next-restock tick like the purse scaler and, after a restock in a town
+fed under 0.9, takes food units out of the shop's stock containers until the town's fed share stays (at least a quarter). First sight after a
+load only notes the shop; the cut waits while a player character is within 60 m of the trader. Not yet seen in game.
+
+**Done in 0.10.4 (2026-12-12):** step 5, counts only. A town under a third fed for 3 days sends a quarter of its people (2-12) to the
+cheapest-by-road fed (0.9+) town of its faction with room (guests at most half its own people); they come home after 2 fed days with 3 days
+of their food at home; one group per town, 7 days' pause after a return. Residents summed over all places never change (claim R1, brute-forced
+over 200 random worlds x 40 days). Saved in its own section `supply_refugees`. **Not done:** the walking drifter squad near the player (the
+caravan-squad code could carry it later). Not yet seen in game.
+
 1. **Ledger: News tab.** The last 50 events in plain words (the `Strings.NewsLine` texts TWR already gets): famines, raided caravans,
    cut roads, busts, sieges, raids, cleared lairs, repaired buildings, rebuilt settlements. Newest first, with the day. Small: the events
    and the texts exist.

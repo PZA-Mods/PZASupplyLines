@@ -28,6 +28,26 @@ public static class SupplySave
 
     public static void Write(SupplyWorld world, Stream stream) => world.Write(stream);
 
+    /// <summary>0.10.4: applies the refugees section (its own save entry, <see cref="RefugeeSaveSystem"/>). A refused section logs one line
+    /// and starts with nobody away; the world is untouched.</summary>
+    public static bool TryLoadRefugees(Refugees refugees, byte[]? bytes, Action<string>? log)
+    {
+        refugees.Reset();
+        if (bytes == null || bytes.Length == 0) return false;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            refugees.Read(ms);
+            return true;
+        }
+        catch (InvalidDataException e)
+        {
+            refugees.Reset();
+            log?.Invoke(Strings.SaveRefused("refugees: " + e.Message));
+            return false;
+        }
+    }
+
     /// <summary>
     /// Applies <paramref name="pendingBytes"/> to <paramref name="world"/>. Returns true on a clean load; on any refusal
     /// (<see cref="InvalidDataException"/> or oversized capture), logs one line, reseeds to day one, and returns false.

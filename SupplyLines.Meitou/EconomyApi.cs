@@ -9,7 +9,7 @@ namespace PZA.SupplyLines.Meitou;
 /// </summary>
 public static class EconomyApi
 {
-    /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>.</summary>
+    /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>, (0.10.2) <see cref="Fed"/> and Nodes()' "Fed".</summary>
     public const int Version = 3;
     public const string CaravanTagPrefix = "pza.supply:";
 
@@ -17,6 +17,7 @@ public static class EconomyApi
     static IReadOnlyDictionary<string, string>? s_names;
     static Game.ItemCatalog? s_catalog;
     static RuinRebuilder? s_rebuilder;
+    static TownFed? s_fed;
     static long s_generation;
 
     internal static long NewWorld()
@@ -25,16 +26,25 @@ public static class EconomyApi
         s_names = null;
         s_catalog = null;
         s_rebuilder = null;
+        s_fed = null;
         return ++s_generation;
     }
 
     internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null,
-        RuinRebuilder? rebuilder = null)
+        RuinRebuilder? rebuilder = null, TownFed? fed = null)
     {
         s_world = world;
         s_names = names;
         s_catalog = world == null ? null : catalog;
         s_rebuilder = world == null ? null : rebuilder;
+        s_fed = world == null ? null : fed;
+    }
+
+    /// <summary>v3 (0.10.2): the place's fed share over about the last day (1 = ate all it needed; 1 when unknown or off).</summary>
+    public static double Fed(string? node)
+    {
+        try { return s_fed?.Fed(node) ?? 1; }
+        catch (Exception) { return 1; }
     }
 
     /// <summary>
@@ -82,6 +92,8 @@ public static class EconomyApi
     }
 
     public static long Generation => s_generation;
+    /// <summary>Changes when the world steps or is replaced (what <see cref="LedgerPublisher"/> rebuilds on).</summary>
+    internal static (long, double) Stamp => (s_generation, s_world?.Hours ?? 0);
     public static bool Active => s_world != null;
     public static bool IsSupplySquad(string? tag) => tag != null && tag.StartsWith(CaravanTagPrefix, StringComparison.Ordinal);
 
@@ -174,6 +186,7 @@ public static class EconomyApi
                     ["Z"] = n.Z,
                     ["food"] = w.AllowedFood(n),
                     ["food.cap"] = 2.0 * w.FoodTarget(n),
+                    ["Fed"] = s_fed?.Fed(n.Id) ?? 1.0,
                 };
                 foreach (var g in Goods.All)
                 {

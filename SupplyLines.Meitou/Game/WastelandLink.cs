@@ -49,6 +49,7 @@ public sealed class WastelandLink(Func<Type?>? find = null)
         "town_raided" => ("supply-town-raided", 65),
         "ruin_repaired" => ("supply-ruin-repaired", 45),
         "settlement_rebuilt" => ("supply-settlement-rebuilt", 70),
+        "refugees_left" => ("supply-refugees", 55),
         _ => null,
     };
 
@@ -64,7 +65,9 @@ public sealed class WastelandLink(Func<Type?>? find = null)
             tried++;
 
             string name = names.TryGetValue(e.Node, out var label) && label.Length > 0 ? label : e.Node;
-            string text = Strings.NewsLine(e.Key, name, e.GoodKey, e.Amount);
+            string? other = string.IsNullOrEmpty(e.OtherNode) ? null
+                : names.TryGetValue(e.OtherNode, out var ol) && ol.Length > 0 ? ol : e.OtherNode;
+            string text = Strings.NewsLine(e.Key, name, e.GoodKey, e.Amount, other);
             try
             {
                 bool ok = _atNode != null

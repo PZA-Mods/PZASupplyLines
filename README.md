@@ -1,6 +1,9 @@
 # PZA's Supply Lines (for Meitou)
 
-> **Version 0.10.1 (2026-12-08, BETA on the Steam Workshop, unlisted: https://steamcommunity.com/sharedfiles/filedetails/?id=3853017634):
+> **Version 0.10.6 (2026-12-13):** hungry townsfolk (0.10.2), half-empty food shops (0.10.3), refugees from hungry towns (0.10.4),
+> multiplayer: the server sends the Supply Ledger to its players (0.10.5), a `supply` admin console command (0.10.6).
+>
+> **0.10.1 (2026-12-08, BETA on the Steam Workshop, unlisted: https://steamcommunity.com/sharedfiles/filedetails/?id=3853017634):
 > the ledger shows news and rebuilding; TWR's town impacts.** The Supply Ledger (Shift+U) gains a News tab (the last 50 events, newest
 > first) and a Rebuilding tab (each faction-held ruin's ruined buildings left, repairs, materials against the 12 a repair costs, the next
 > repair). With The Wasteland Remembers (WastelandApi 7): goods the player takes from a town's shops or stores leave its stores, and
