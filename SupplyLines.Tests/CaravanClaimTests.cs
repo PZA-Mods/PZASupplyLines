@@ -220,6 +220,43 @@ public class CaravanClaimTests
         }
     }
 
+    /// <summary>EconomyApi v4: FindNodeByName, AddTreasury (conserved & clamped), and RecordEvent.</summary>
+    [Fact]
+    public void EconomyApi_v4_find_treasury_and_record_event()
+    {
+        var open = new Culture("open", new HashSet<Good>());
+        var tg = new Profile("Traders Guild", "Traders Guild");
+        var te = new Node("town:traders_edge", PlaceKind.Base, tg, open) { Residents = 40, Soldiers = 20 };
+        var w = new SupplyWorld([te]);
+        var names = new Dictionary<string, string> { ["town:traders_edge"] = "Trader's Edge" };
+
+        try
+        {
+            EconomyApi.Attach(w, names);
+            Assert.True(EconomyApi.Version >= 4);
+            Assert.Equal("town:traders_edge", EconomyApi.FindNodeByName("trader's edge"));
+            Assert.Null(EconomyApi.FindNodeByName("Nonexistent"));
+
+            double before = EconomyApi.Treasury("town:traders_edge");
+            double added = EconomyApi.AddTreasury("town:traders_edge", 5000);
+            Assert.Equal(5000, added);
+            Assert.Equal(before + 5000, EconomyApi.Treasury("town:traders_edge"));
+
+            double withdrew = EconomyApi.AddTreasury("town:traders_edge", -2000);
+            Assert.Equal(-2000, withdrew);
+            Assert.Equal(before + 3000, EconomyApi.Treasury("town:traders_edge"));
+
+            Assert.Equal(0, EconomyApi.AddTreasury("town:traders_edge", double.NaN));
+
+            Assert.True(EconomyApi.RecordEvent("bank_deposit", "town:traders_edge", "", "Traders Guild", "cats", 5000));
+            Assert.Contains(w.Events, e => e.Key == "bank_deposit" && e.Node == "town:traders_edge" && e.Amount == 5000);
+        }
+        finally
+        {
+            EconomyApi.Attach(null, null);
+        }
+    }
+
     /// <summary>EconomyApi v2: GoodOf maps an item record to its good's key; null for an item Supply Lines doesn't count, and when off.</summary>
     [Fact]
     public void EconomyApi_v2_GoodOf_maps_items_to_goods()

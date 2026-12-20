@@ -725,6 +725,15 @@ public sealed class SupplyWorld
         _events.Add(new SupplyEvent(_nextEventSeq++, Hours, key, node, otherNode, faction, Goods.Key(g), amount));
     }
 
+    /// <summary>0.11.2 (EconomyApi v4): records an external economy event (e.g. bank deposit/loan/default) into the News ring buffer.</summary>
+    public bool EmitExternal(string key, string node, string otherNode, string faction, string goodKey, double amount)
+    {
+        if (string.IsNullOrWhiteSpace(key) || !double.IsFinite(amount)) return false;
+        if (_events.Count >= MaxEvents) _events.RemoveAt(0);
+        _events.Add(new SupplyEvent(_nextEventSeq++, Hours, key.Trim(), node ?? "", otherNode ?? "", faction ?? "", goodKey ?? "", Math.Max(0, amount)));
+        return true;
+    }
+
     /// <summary>Delivers cargo into <paramref name="dest"/> up to its cap; any overflow is counted as <see cref="Lost"/> so C2 holds.</summary>
     void DeliverCargo(Node? dest, Good g, double amount)
     {

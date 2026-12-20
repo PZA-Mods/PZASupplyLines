@@ -1,5 +1,7 @@
 # PZA's Supply Lines (for Meitou)
 
+> **Version 0.11.2 (2026-12-20): EconomyApi v4.** Added FindNodeByName(name), AddTreasury(node, catsDelta) (strictly conserved & clamped), and RecordEvent(key, node, ...) for optional cross-mod banking/economy integration.
+>
 > **Version 0.11.1 (2026-12-20): multiplayer World Map sync & Clans mode support.** SupplyLines.Net now sends the compact TradeMapSnapshot (map snapshot extra) so joined players see the World Map trade route lines and live caravan markers too. All five game adapters (EnginePurseScaler, EngineCaravanSquads, EnginePlayerBases, EngineFoodShelves, EngineHungryTownsfolk) now check world.Players.Of(faction) (PlayerFactions.IsHuman) across all human clans and dedicated-server seats rather than only Seat 0.
 >
 > **Version 0.11.0 (2026-12-20): World Map trade routes & caravan markers.** The in-game World Map (`M`) draws the live `RoadGraph` network underneath town icons and labels (warm parchment = road, gold = active caravan route, red/orange = dangerous road, violet = smuggler route) and places live caravan & smuggler markers with hover tooltips (`Route`, `Cargo`, `Type`) via Meitou's public `UiRegistration.AddMapMarkers` API. Toggleable in Settings -> Mods (`Trade routes on World Map`, `Caravans on World Map`). Checked on Meitou `0.23.0`-`0.39.0`.

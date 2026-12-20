@@ -9,8 +9,8 @@ namespace PZA.SupplyLines.Meitou;
 /// </summary>
 public static class EconomyApi
 {
-    /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>, (0.10.2) <see cref="Fed"/> and Nodes()' "Fed".</summary>
-    public const int Version = 3;
+    /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>, (0.10.2) <see cref="Fed"/>. 4 (0.11.2): <see cref="FindNodeByName"/>, <see cref="AddTreasury"/>, <see cref="RecordEvent"/>.</summary>
+    public const int Version = 4;
     public const string CaravanTagPrefix = "pza.supply:";
 
     static SupplyWorld? s_world;
@@ -161,6 +161,41 @@ public static class EconomyApi
         if (s_world is not { } w || w.Find(node) is not { } n) return 0;
         try { return n.Treasury; }
         catch (Exception) { return 0; }
+    }
+
+    /// <summary>v4: finds a settlement's node id (e.g. <c>"town:..."</c>) by its display name (case-insensitive), or null when unknown/off.</summary>
+    public static string? FindNodeByName(string? name)
+    {
+        if (s_world == null || s_names == null || string.IsNullOrWhiteSpace(name)) return null;
+        try
+        {
+            string needle = name.Trim();
+            foreach (var (id, n) in s_names)
+                if (string.Equals(n, needle, StringComparison.OrdinalIgnoreCase)) return id;
+            return null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    /// <summary>
+    /// v4: adds (positive) or withdraws (negative) cats from a settlement's treasury, strictly conserved and clamped to [0, cap].
+    /// Intended for external banking/economy mods (e.g. deposits, withdrawals, loans). Returns the actual signed cats delta applied.
+    /// </summary>
+    public static double AddTreasury(string? node, double catsDelta)
+    {
+        if (s_world is not { } w || string.IsNullOrEmpty(node) || !double.IsFinite(catsDelta) || catsDelta == 0) return 0;
+        try { return w.RecordPlayerTradeMoney(node, catsDelta); }
+        catch (Exception) { return 0; }
+    }
+
+    /// <summary>
+    /// v4: appends an external economy event (e.g. <c>"bank_deposit"</c>, <c>"bank_loan"</c>, <c>"bank_default"</c>) into the News feed.
+    /// </summary>
+    public static bool RecordEvent(string? key, string? node, string? otherNode = null, string? faction = null, string? goodKey = null, double amount = 0)
+    {
+        if (s_world is not { } w || string.IsNullOrWhiteSpace(key)) return false;
+        try { return w.EmitExternal(key, node ?? "", otherNode ?? "", faction ?? "", goodKey ?? "", amount); }
+        catch (Exception) { return false; }
     }
 
     public static double ShopPurseMultiplier(string? node)
