@@ -23,7 +23,8 @@ public sealed class TownImpactsLink(Func<Type?>? find = null)
 
     readonly Func<Type?> _find = find ?? FindTwr;
     MethodInfo? _impacts;
-    bool _bound, _tried;
+    Func<long>? _latest;
+    bool _bound, _tried, _skipBacklog;
     long _lastSeq;
 
     public bool Bound => _bound;
@@ -34,8 +35,9 @@ public sealed class TownImpactsLink(Func<Type?>? find = null)
     static Type? FindTwr() => AppDomain.CurrentDomain.GetAssemblies()
         .FirstOrDefault(a => a.GetName().Name == "LivingWastelandMeitou")?.GetType("LivingWasteland.MeitouMod.WastelandApi");
 
-    /// <summary>A new or loaded world: TWR starts empty too, so read from the start.</summary>
-    public void Reset() { _lastSeq = 0; _tried = false; _bound = false; _impacts = null; }
+    /// <summary>A new or loaded world. TWR's seq keeps rising across loads but its list starts empty, so the first read after this starts
+    /// from TownImpactsLatest (TWR's author, 2026-12-08), never from a seq Supply Lines kept.</summary>
+    public void Reset() { _lastSeq = 0; _tried = false; _bound = false; _impacts = null; _latest = null; _skipBacklog = true; }
 
     bool Bind()
     {
@@ -48,8 +50,19 @@ public sealed class TownImpactsLink(Func<Type?>? find = null)
         if (t == null) return false;
         if (t.GetField("Version", BindingFlags.Public | BindingFlags.Static)?.GetValue(null) is not int v || v < 7) return false;
         _impacts = t.GetMethod("TownImpacts", BindingFlags.Public | BindingFlags.Static, [typeof(long)]);
+        _latest = Latest(t);
         _bound = _impacts != null;
         return _bound;
+    }
+
+    /// <summary>TownImpactsLatest as TWR gives it: a static property, field or method returning the newest seq handed out (0 before any).</summary>
+    static Func<long>? Latest(Type t)
+    {
+        const BindingFlags F = BindingFlags.Public | BindingFlags.Static;
+        if (t.GetProperty("TownImpactsLatest", F) is { } p) return () => Long(p.GetValue(null));
+        if (t.GetField("TownImpactsLatest", F) is { } f) return () => Long(f.GetValue(null));
+        if (t.GetMethod("TownImpactsLatest", F, Type.EmptyTypes) is { } m) return () => Long(m.Invoke(null, null));
+        return null;
     }
 
     /// <summary>Retries binding (TWR may load after Supply Lines' world starts).</summary>
@@ -60,6 +73,13 @@ public sealed class TownImpactsLink(Func<Type?>? find = null)
     {
         var list = new List<TownImpact>();
         if (!Bind()) return list;
+        if (_skipBacklog)
+        {
+            _skipBacklog = false;
+            try { if (_latest != null) _lastSeq = Math.Max(_lastSeq, _latest()); }
+            catch (Exception) { Failed++; }
+            return list;
+        }
         object? result;
         try { result = _impacts!.Invoke(null, [_lastSeq]); }
         catch (Exception) { Failed++; return list; }

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    PZA's Supply Lines: the multiplayer part (author PZA, GPLv3 or later). RegisterSnapshotExtra exists from the Meitou 0.27.1
+    nightlies, so this is a second assembly, built against that release's DLLs and loaded only when the game has the API. It sits at
+    the mod folder's root (so Meitou's mod parity check covers it) and is not listed in meitou.json's "assemblies".
+    Build SupplyLines.Meitou first. -p:MeitouNetDir=<a 0.27.1-nightly.20261213.3 (or later) Meitou folder>/
+  -->
+  <PropertyGroup>
+    <AssemblyName>SupplyLines.Net</AssemblyName>
+    <RootNamespace>PZA.SupplyLines.Meitou.Net</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Meitou.Core" HintPath="$(MeitouNetDir)Meitou.Core.dll" Private="false" />
+    <Reference Include="Meitou.Data" HintPath="$(MeitouNetDir)Meitou.Data.dll" Private="false" />
+    <Reference Include="Meitou.Simulation" HintPath="$(MeitouNetDir)Meitou.Simulation.dll" Private="false" />
+    <Reference Include="MeitouClient" HintPath="$(MeitouNetDir)MeitouClient.dll" Private="false" />
+    <Reference Include="SupplyLines.Meitou" HintPath="$(MSBuildThisFileDirectory)../SupplyLines.Meitou/bin/$(Configuration)/net11.0/SupplyLines.Meitou.dll" Private="false" />
+  </ItemGroup>
+</Project>

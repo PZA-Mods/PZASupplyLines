@@ -1,7 +1,7 @@
 # PZA's Supply Lines for Meitou: build the code mod and stage its install folder. Author: PZA. Licence: GPLv3 or later.
 #
 #   .\build.ps1            build Release against the engine submodule (engine\, the group's MeitouClientSandbox), stage out\PZASupplyLines\
-#                          (SupplyLines.Meitou.dll, PZA.SupplyLines.Core.dll, meitou.json, PZASupplyLines.mod)
+#                          (SupplyLines.Meitou.dll, PZA.SupplyLines.Core.dll, SupplyLines.Net.dll, meitou.json, PZASupplyLines.mod)
 #   .\build.ps1 -Check     also run the test suite (SupplyLines.Tests; the 300-place timing test is left out: it is flaky on a busy machine)
 #   .\build.ps1 -Fuzz      also run the fuzz harness (tests\fuzz)
 #   -MeitouDir <dir>       accepted for the release tool; the mod compiles against the engine source, so it is not used to compile.
@@ -12,6 +12,7 @@ param(
     [switch]$Check,
     [switch]$Fuzz,
     [string]$MeitouDir = "",
+    [string]$NetMeitouDir = "",
     [string]$RunOn = ""
 )
 $ErrorActionPreference = "Stop"
@@ -21,12 +22,21 @@ $proj = Join-Path $root "SupplyLines.Meitou\SupplyLines.Meitou.csproj"
 
 & dotnet build $proj -c Release -nologo "-p:ApiCompatValidateAssemblies=false"
 if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
+# the multiplayer part (SupplyLines.Net.dll), built against a 0.27.1 nightly: see SupplyLines.Net\SupplyLines.Net.csproj
+$netArgs = @("build", (Join-Path $root "SupplyLines.Net\SupplyLines.Net.csproj"), "-c", "Release", "-nologo")
+if ($NetMeitouDir) {
+    $nd = [System.IO.Path]::GetFullPath($NetMeitouDir).TrimEnd('\', '/') + "\"
+    $netArgs += "-p:MeitouNetDir=$nd"
+}
+& dotnet @netArgs
+if ($LASTEXITCODE -ne 0) { throw "dotnet build of SupplyLines.Net failed ($LASTEXITCODE)" }
 
 $bin = Join-Path $root "SupplyLines.Meitou\bin\Release\net11.0"
 $stage = Join-Path $here "out\PZASupplyLines"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
 foreach ($f in "SupplyLines.Meitou.dll", "PZA.SupplyLines.Core.dll") { Copy-Item (Join-Path $bin $f) $stage -Force }
+Copy-Item (Join-Path $root "SupplyLines.Net\bin\Release\net11.0\SupplyLines.Net.dll") $stage -Force
 Copy-Item (Join-Path $root "SupplyLines.Meitou\meitou.json") $stage -Force
 
 # the data mod Meitou lists the folder by: an FCS mod file with no records, author PZA (same layout as PZA's other Meitou mods)

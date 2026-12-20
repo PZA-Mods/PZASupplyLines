@@ -35,8 +35,23 @@ public sealed class SupplySettings
     [Setting("News for The Wasteland Remembers", Hint = "Forwards supply shortages, raids, busts, sieges, and rebuilt settlements to TWR's bar talk and news board.")]
     public bool WastelandNews { get; set; } = true;
 
+    [Setting("Hungry townsfolk", Hint = "A town that has eaten poorly lately holds its own people at a hungry level: they show Hungry, and Really Hungry with its stat loss when the town is on short rations. They never starve to death and recover once the town is fed.")]
+    public bool HungryTownsfolk { get; set; } = true;
+
+    [Setting("Half-empty food shops", Hint = "A town that has eaten under 90% of its need lately restocks less food in its shops: the fresh food is cut to the town's fed share, never below a quarter. The cut waits while you stand near the trader.")]
+    public bool FoodShelves { get; set; } = true;
+
+    [Setting("Refugees", Hint = "A town under a third fed for three days sends a quarter of its people (2 to 12) to the nearest well-fed town of its faction. They eat there and come home once their town has been fed for two days. Turning this off sends everyone home.")]
+    public bool Refugees { get; set; } = true;
+
     [Setting("Thefts and townsfolk from TWR", Hint = "With The Wasteland Remembers installed: goods you take from a town's shops or stores leave its stores, and townsfolk you knock out or kill cost the town their work.")]
     public bool TwrImpacts { get; set; } = true;
+
+    [Setting("Trade routes on World Map", Hint = "Draws the trade road network on the World Map (M), highlighting active caravan routes, dangerous roads, and smuggler paths.")]
+    public bool MapRoutes { get; set; } = true;
+
+    [Setting("Caravans on World Map", Hint = "Shows live caravan and smuggler markers with cargo tooltips on the World Map (M).")]
+    public bool MapCaravans { get; set; } = true;
 
     [Setting("Daily summary in log", Hint = "Writes one daily line to the log with active caravans, step time, and top food shortages.")]
     public bool DailyLog { get; set; } = true;

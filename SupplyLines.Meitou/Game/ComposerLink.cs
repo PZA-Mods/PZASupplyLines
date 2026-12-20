@@ -57,6 +57,7 @@ public sealed class ComposerLink(Func<Type?>? find = null)
         "siege_began" => ("supply.siege_began", 75.0, 24.0, 36.0),
         "town_raided" => ("supply.town_raided", 65.0, 10.0, 18.0),
         "settlement_rebuilt" => ("supply.settlement_rebuilt", 60.0, 18.0, 36.0),
+        "refugees_left" => ("supply.refugees", 50.0, 24.0, 48.0),
         _ => null,
     };
 

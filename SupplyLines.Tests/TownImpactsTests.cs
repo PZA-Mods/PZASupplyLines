@@ -11,6 +11,7 @@ public static class FakeTwr7
 {
     public static int Version = 7;
     public static readonly List<Dictionary<string, object>> Rows = [];
+    public static long TownImpactsLatest => Rows.Count == 0 ? 0 : Rows.Max(r => (long)r["Seq"]);
     public static IReadOnlyList<IReadOnlyDictionary<string, object>> TownImpacts(long sinceSeq) =>
         Rows.Where(r => (long)r["Seq"] > sinceSeq).ToList();
 }
@@ -98,8 +99,11 @@ public class TownImpactsTests
         Assert.Empty(link.Read());                                        // nothing new: each row once
         FakeTwr7.Rows.Add(new() { ["Seq"] = 5L, ["Kind"] = "townsfolk_downed", ["Node"] = "town:7", ["Item"] = "", ["Units"] = 1 });
         Assert.Single(link.Read());
-        link.Reset();                                                     // a new or loaded world reads from the start again
-        Assert.Equal(5, link.Read().Count);
+        link.Reset();                                                     // a loaded world: TWR's old rows are gone, start from its latest
+        Assert.Empty(link.Read());
+        Assert.Equal(5, link.LastSeq);
+        FakeTwr7.Rows.Add(new() { ["Seq"] = 6L, ["Kind"] = "townsfolk_downed", ["Node"] = "town:7", ["Item"] = "", ["Units"] = 1 });
+        Assert.Single(link.Read());
     }
 
     [Fact]

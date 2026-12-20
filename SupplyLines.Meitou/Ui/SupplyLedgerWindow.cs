@@ -25,7 +25,11 @@ public static class SupplyLedgerWindow
         "- Caravans: Active supply, trade, and smuggler caravans moving on real roads (handed to real squads near you).\n" +
         "- Treasuries: Richest hubs vs. strapped towns (scales shop restock purses and daily NPC shopper wages), plus your auto-detected player outposts.\n" +
         "- News: the last 50 things that happened, newest first: famines, raided caravans, cut roads, smuggler busts, sieges, raids, repaired buildings, rebuilt settlements, and (with The Wasteland Remembers) goods taken from towns and townsfolk knocked out or killed.\n" +
-        "- Rebuilding: faction-held ruins with buildings still ruined. Each repair costs 12 building materials delivered by caravan, at most one a day per place; when the last building of a ruin is repaired it becomes a working settlement. Counts are since the game was started or loaded.\n\n" +
+        "- Rebuilding: faction-held ruins with buildings still ruined. Each repair costs 12 building materials delivered by caravan, at most one a day per place; when the last building of a ruin is repaired it becomes a working settlement. Counts are since the game was started or loaded.\n" +
+        "- Hungry towns: a town on Shortages that has eaten under 90% of its need over about the last day shows 'eating N% of its need'. Its own people go Hungry (Really Hungry on short rations, never starved), and its food shops restock less food: the fresh food is cut to that share, never below a quarter, and not while you stand near the trader. Both pass once the town is fed.\n\n" +
+        "- Refugees: a town under a third fed for three days sends a quarter of its people (2 to 12) to the nearest well-fed town of its faction; the News tab says who went where. They eat there, and come home once their town has been fed for two days and has food for them.\n" +
+        "- World Map (M): shows the trade road network (gold = active caravan route, red/orange = dangerous road, violet = smuggler route) and live caravan markers with cargo tooltips. Toggleable in Settings -> Mods.\n\n" +
+        "Console: `supply help` lists the status and admin commands.\n\n" +
         "Controls: Shift+U toggles this window; Escape closes it; F7 hides it with the HUD; drag the title bar to move; Settings -> Mods toggles individual features.";
 
     public static void Setup()
@@ -56,19 +60,37 @@ public static class SupplyLedgerWindow
             PzaLayout.Button("btnRefresh", 0.03, 0.91, 0.18, 0.06),
             PzaLayout.Button("btnClose", 0.79, 0.91, 0.18, 0.06, isDefault: true)));
 
+    static bool s_saidServer;
+
     static void RefreshSnapshot()
     {
-        if (!EconomyApi.Active)
+        var player = PzaUi.Player;
+        if (LedgerRemote.Joined(player))
         {
-            s_header = "Supply Lines: inactive (start or load a game)";
-            s_shortages = ["No active world."];
-            s_caravans = ["No active world."];
-            s_treasuries = ["No active world."];
-            s_news = ["No active world."];
-            s_ruins = ["No active world."];
+            if (LedgerRemote.From(player) is { } sent) { Show(sent); return; }
+            if (!s_saidServer) { s_saidServer = true; PzaUi.Log?.Invoke($"multiplayer: {Strings.LedgerOnServer}"); }
+            Show(Empty($"Supply Lines: {Strings.LedgerOnServer}", Strings.LedgerOnServer));
             return;
         }
+        s_saidServer = false;
+        Show(EconomyApi.Active ? Build() : Empty("Supply Lines: inactive (start or load a game)", "No active world."));
+    }
 
+    static LedgerView Empty(string header, string line) => new(header, [line], [line], [line], [line], [line]);
+
+    static void Show(LedgerView v)
+    {
+        s_header = v.Header;
+        s_shortages = [.. v.Shortages];
+        s_caravans = [.. v.Caravans];
+        s_treasuries = [.. v.Treasuries];
+        s_news = [.. v.News];
+        s_ruins = [.. v.Ruins];
+    }
+
+    /// <summary>The ledger from the running world (single player, or the server's copy for its players).</summary>
+    public static LedgerView Build()
+    {
         var nodes = EconomyApi.Nodes();
         var caravans = EconomyApi.Caravans();
         int besieged = 0, playerBases = 0;
@@ -92,7 +114,11 @@ public static class SupplyLedgerWindow
             string tag = isBesieged ? " [SIEGE]" : isPlayer ? " [OUTPOST]" : "";
 
             if (foodShort > 0.02 || foodMult > 1.05 || contraMult > 1.05)
-                shortRows.Add((foodShort, $"{name}{tag}: food {foodShort * 100:F0}% short ({foodMult:F2}x) | iron {ironMult:F2}x | contra {contraMult:F2}x"));
+            {
+                double fed = EconomyApi.Fed(id);
+                string eats = fed < 0.95 ? $", eating {fed * 100:F0}% of its need" : "";
+                shortRows.Add((foodShort, $"{name}{tag}: food {foodShort * 100:F0}% short ({foodMult:F2}x){eats} | iron {ironMult:F2}x | contra {contraMult:F2}x"));
+            }
 
             double treas = row.TryGetValue("Treasury", out var tv) && tv is double td ? td : 0;
             double purseMult = row.TryGetValue("ShopPurseMult", out var pmv) && pmv is double pmd ? pmd : 1.0;
@@ -105,7 +131,7 @@ public static class SupplyLedgerWindow
         }
 
         shortRows.Sort((a, b) => b.Score.CompareTo(a.Score));
-        s_shortages = shortRows.Count == 0
+        List<string> shortages = shortRows.Count == 0
             ? ["All towns are well-supplied (near 1.00x vanilla prices)."]
             : shortRows.Take(25).Select(x => x.Line).ToList();
 
@@ -121,7 +147,7 @@ public static class SupplyLedgerWindow
             string kind = smug ? "[SMUGGLER] " : "";
             carLines.Add($"{kind}{from} -> {to}: {amt:F0} {good} ({prog * 100:F0}%)");
         }
-        s_caravans = carLines.Count == 0 ? ["No caravans currently on the roads."] : carLines;
+        List<string> onRoads = carLines.Count == 0 ? ["No caravans currently on the roads."] : carLines;
 
         treasRows.Sort((a, b) => b.Mult.CompareTo(a.Mult));
         var tOut = new List<string>();
@@ -133,16 +159,14 @@ public static class SupplyLedgerWindow
             tOut.Add("--- Most Strapped Towns ---");
             tOut.AddRange(treasRows.TakeLast(10).Reverse().Select(x => x.Line));
         }
-        s_treasuries = tOut;
 
         var nameOf = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var row in nodes)
             if (row.TryGetValue("Node", out var ni) && ni?.ToString() is { Length: > 0 } nid)
                 nameOf[nid] = row.TryGetValue("Name", out var nn) ? nn?.ToString() ?? nid : nid;
-        s_news = NewsLines(EconomyApi.News(), nameOf);
-        s_ruins = RuinLines(EconomyApi.Ruins());
-
-        s_header = $"Places: {nodes.Count} | Caravans: {caravans.Count} | Besieged: {besieged} | Your Outposts: {playerBases}";
+        string header = $"Places: {nodes.Count} | Caravans: {caravans.Count} | Besieged: {besieged} | Your Outposts: {playerBases}";
+        if (LedgerPublisher.SwitchedOff) header += " | switched off by an admin (supply off)";
+        return new(header, shortages, onRoads, tOut, NewsLines(EconomyApi.News(), nameOf), RuinLines(EconomyApi.Ruins()));
     }
 
     /// <summary>The newest <see cref="NewsShown"/> events, newest first, as "Day N: text".</summary>
@@ -157,8 +181,10 @@ public static class SupplyLedgerWindow
             string good = e.TryGetValue("Good", out var g) ? g?.ToString() ?? "" : "";
             double amount = e.TryGetValue("Amount", out var a) && a is double ad && double.IsFinite(ad) ? ad : 0;
             double hours = e.TryGetValue("Hours", out var h) && h is double hd && double.IsFinite(hd) ? hd : 0;
+            string otherId = e.TryGetValue("OtherNode", out var on) ? on?.ToString() ?? "" : "";
             string name = nameOf.TryGetValue(node, out var nm) ? nm : node;
-            lines.Add($"Day {(int)(hours / 24) + 1}: {Strings.NewsLine(key, name, good, amount)}");
+            string? other = otherId.Length == 0 ? null : nameOf.TryGetValue(otherId, out var onm) ? onm : otherId;
+            lines.Add($"Day {(int)(hours / 24) + 1}: {Strings.NewsLine(key, name, good, amount, other)}");
         }
         return lines.Count == 0 ? ["Nothing has happened yet."] : lines;
     }

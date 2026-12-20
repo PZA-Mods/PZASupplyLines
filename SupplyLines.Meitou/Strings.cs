@@ -12,6 +12,22 @@ public static class Strings
             ? $"world ready from save: {places} places, {roads} roads, {cultures} cultures, {items} sorted items"
             : $"world ready (new): {places} places, {roads} roads, {cultures} cultures, {items} sorted items (day one vanilla)";
 
+    /// <summary>A joined game whose server sends no ledger (a Meitou without networked mod data).</summary>
+    public static string LedgerOnServer => "runs on the server; the ledger shows in single player for now";
+
+    public static string AdminUsage => "supply help|status|ledger [place]|stock <place>|on|off|reset [--yes]|reload";
+
+    public static string AdminHelp => """
+        Supply Lines admin commands (help and status: anyone; the rest: single player, the server, or a player on the server's pza-admins.txt)
+          supply status            version, on or off, places, caravans, sieges and shortages
+          supply ledger [place]    the ledger's summary, or one place's shortages, prices and treasury
+          supply stock <place>     a place's stores, good by good
+          supply on | off          run or stop Supply Lines in this world (saved with the world)
+          supply reset [--yes]     start every place again from day one (without --yes: says what it would clear)
+          supply reload            nothing to re-read: the settings are live and it reads no data files of its own
+        README: "Admin commands".
+        """;
+
     public static string SaveRefused(string reason) =>
         $"saved supply data could not be read ({reason}): reseeded to day one";
 
@@ -30,8 +46,10 @@ public static class Strings
     public static string DailySummaryNoneShort(int day, int places, int caravans, double stepMs) =>
         $"day {day}: {places} places, {caravans} caravans (last step {stepMs:F3} ms); no food shortages";
 
-    public static string NewsLine(string key, string placeName, string goodKey, double amount) => key switch
+    public static string NewsLine(string key, string placeName, string goodKey, double amount, string? otherName = null) => key switch
     {
+        "refugees_left" => $"{amount:F0} of {placeName}'s hungry townsfolk left for {otherName ?? "a fed town"}",
+        "refugees_returned" => $"{amount:F0} of {placeName}'s townsfolk came home from {otherName ?? "a fed town"} now the town is fed",
         "famine" => $"{placeName} is running dangerously short of food",
         "caravan_raided" => $"A supply caravan carrying {goodKey} near {placeName} was raided ({amount:F0} lost)",
         "route_cut" => $"A supply caravan turned back from {placeName} because the road was cut",

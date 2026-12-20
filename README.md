@@ -1,19 +1,21 @@
 # PZA's Supply Lines (for Meitou)
 
-> **Version 0.10.1 (2026-12-08, BETA on the Steam Workshop, unlisted: https://steamcommunity.com/sharedfiles/filedetails/?id=3853017634):
-> the ledger shows news and rebuilding; TWR's town impacts.** The Supply Ledger (Shift+U) gains a News tab (the last 50 events, newest
-> first) and a Rebuilding tab (each faction-held ruin's ruined buildings left, repairs, materials against the 12 a repair costs, the next
-> repair). With The Wasteland Remembers (WastelandApi 7): goods the player takes from a town's shops or stores leave its stores, and
-> townsfolk knocked out or killed cost the town a day / three days of their share of its making (setting "Thefts and townsfolk from TWR").
-> `EconomyApi` v3: `Ruins()`. Plan: `docs/standalone-payoffs-plan-2026-12-08.md`.
+> **Version 0.11.0 (2026-12-20): World Map trade routes & caravan markers.** The in-game World Map (`M`) draws the live `RoadGraph` network underneath town icons and labels (warm parchment = road, gold = active caravan route, red/orange = dangerous road, violet = smuggler route) and places live caravan & smuggler markers with hover tooltips (`Route`, `Cargo`, `Type`) via Meitou's public `UiRegistration.AddMapMarkers` API. Toggleable in Settings -> Mods (`Trade routes on World Map`, `Caravans on World Map`). Checked on Meitou `0.23.0`-`0.39.0`.
 >
-> **0.10.0 (2026-12-08): farms feed their region.** A town with a farm of
-> its faction within a caravan's reach restocks 40% of its need itself and the farm grows the rest; a faction with no farm feeds its towns
-> from its market towns; foraging below the floor is short rations (30% fed), so towns go hungry but never empty. Raiding a faction's farms
-> and caravans now starves its towns (`docs/supply-regions-2026-12-06.md`). `EconomyApi` v2 (2026-12-08):
+> **Version 0.10.6 (2026-12-13): the `supply` admin console commands**, see "Admin commands". **0.10.5 (2026-12-13): multiplayer.** The server sends the Supply Ledger to its players, so Shift+U works in a joined game (Meitou 0.28.0 or later). Older releases say the ledger runs on the server. `SupplyLines.Net.dll` is the multiplayer part; it is loaded only when the game provides the networked mod API. Single player is unchanged.
+>
+> **Version 0.10.4 (2026-12-12): refugees.** A town fed under a third (`TownFed`) for three days sends a quarter of its people (2 to 12, never leaving fewer than 2) to the cheapest-by-road town of its faction fed at 90% or more that has room; the counts move (`Refugees` in the core), so each eats where it is. They come home once home has been fed for two days and holds three days of their food.
+>
+> **Version 0.10.3 (2026-12-12): half-empty food shops.** In a town that has eaten under 90% of its need over about the last day (`TownFed`), each shop restock's fresh food is cut to the town's fed share, never below a quarter (`FoodShelves`).
+>
+> **Version 0.10.2 (2026-12-08): hungry townsfolk.** A town that has eaten under 90% holds its own people (town-own squads; not the player's, slaves or prisoners) at a lower hunger level through Meitou's `CharacterCold.FedTo` (hungry, never starved) until food returns.
+>
+> **Version 0.10.1 (2026-12-08): the ledger shows news and rebuilding; TWR's town impacts.** The Supply Ledger (Shift+U) gains a News tab (the last 50 events) and a Rebuilding tab. With The Wasteland Remembers (WastelandApi 7): goods the player takes from a town's shops or stores leave its stores, and townsfolk knocked out or killed cost the town their work.
+>
+> **Version 0.10.0 (2026-12-08, BETA on the Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3853017634): farms feed their region.** A town with a farm of its faction within a caravan's reach restocks 40% of its need itself and the farm grows the rest; a faction with no farm feeds its towns from its market towns; foraging below the floor is short rations (30% fed), so towns go hungry but never empty. Raiding a faction's farms and caravans starves its towns. `EconomyApi` v2:
 > `GoodOf(itemId)` says how an item record counts ("food.grain", "arms"...; null if not counted), for TWR's thefts.
 >
-> **0.9.1 (2026-12-05): nobody starves.** People counted as the game spawns them (0.9.0 counted
+> **0.9.1 (2026-12-05, INSTALLED 2026-12-05, not released): nobody starves.** People counted as the game spawns them (0.9.0 counted
 > about 4x too many), farms grow 2x and food shops restock 1x their town's own need, and every town keeps a 2-day subsistence floor that
 > raids and Dustlife's raising can't take (`docs/no-starvation-2026-12-05.md`).
 >
@@ -40,6 +42,24 @@ Design notes: the comments at the top of `SupplyLines.Core/SupplyWorld.cs` and `
 - `tests/fuzz`: seven targets (`supply.step`, `supply.price`, `supply.seed`, `supply.save`, `supply.sort`, `supply.places`,
   `supply.savehook`) on PZA's Meitou UI fuzz kit, and 15 planted bugs in `mutants.txt`.
 - `tools/RefCheck` and `tools/ItemSortReport`: offline engine-reference verifier and full item-sort printer.
+
+## Admin commands
+
+Type `supply` in the game's console (Meitou 0.25.0 or later).
+
+| Command | Who may run it | What it does |
+|---|---|---|
+| `supply help` | anyone | lists the commands |
+| `supply status` | anyone | version, on or off, places, caravans, sieges, shortages |
+| `supply on`, `supply off` | admin | run or stop Supply Lines in this world, saved with the world |
+| `supply reset [--yes]` | admin | start every place again from day one; without `--yes` it only says what would go |
+| `supply reload` | admin | says there is nothing to re-read (settings are live) |
+| `supply ledger [place]` | admin | the ledger's summary, or one place's shortages, prices and treasury |
+| `supply stock <place>` | admin | a place's stores, good by good |
+
+**Who is an admin.** Single player, or the server's own console. In a multiplayer game (Meitou 0.27.1 nightlies), a player whose identity
+is a line of `multiplayer/pza-admins.txt` in the server's data folder (`%LOCALAPPDATA%\Meitou` on Windows); the server's `players` list
+shows identities (the whole `key_` value; the server log's join line cuts it short). The answer comes back in your faction's messages. Every admin command and refusal is logged on the server.
 
 ## Build and check
 ```
