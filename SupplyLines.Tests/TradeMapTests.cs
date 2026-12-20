@@ -76,4 +76,40 @@ public class TradeMapTests
         var live = new TradeCaravanPin(8, 100, 200, "Farm", "Heft", "food.grain", 24, Smuggler: false, External: true);
         Assert.Equal("Type\tCaravan (live squad)\nRoute\tFarm -> Heft\nCargo\t24 grain", TradeMapSnapshot.CaravanTooltip(live));
     }
+
+    [Fact]
+    public void Wire_codec_round_trips_edges_caravans_and_rejects_bad_headers()
+    {
+        var snap = new TradeMapSnapshot(
+            42.5,
+            [
+                new TradeRouteEdge(10f, -20f, 300f, 400f, 0.12f, 2, HasSmuggler: false, SameFaction: true),
+                new TradeRouteEdge(-500f, 600f, 700f, -800f, 0.45f, 1, HasSmuggler: true, SameFaction: false),
+            ],
+            [
+                new TradeCaravanPin(99, 155f, 190f, "Heft", "Sho-Battai", "food.grain", 32, Smuggler: false, External: true),
+                new TradeCaravanPin(100, 100f, -100f, "Shark", "Heng", "contraband", 14, Smuggler: true, External: false),
+            ]);
+
+        using var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            snap.Write(w);
+
+        ms.Position = 0;
+        TradeMapSnapshot back;
+        using (var r = new BinaryReader(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            back = TradeMapSnapshot.Read(r);
+
+        Assert.Equal(42.5, back.Hours);
+        Assert.Equal(2, back.Edges.Length);
+        Assert.Equal(snap.Edges[0], back.Edges[0]);
+        Assert.Equal(snap.Edges[1], back.Edges[1]);
+        Assert.Equal(2, back.Caravans.Length);
+        Assert.Equal(snap.Caravans[0], back.Caravans[0]);
+        Assert.Equal(snap.Caravans[1], back.Caravans[1]);
+
+        using var bad = new MemoryStream([99, 0, 0, 0, 0, 0, 0, 0, 0]);
+        using var br = new BinaryReader(bad);
+        Assert.Throws<InvalidDataException>(() => TradeMapSnapshot.Read(br));
+    }
 }

@@ -24,12 +24,17 @@ public static class LedgerRemote
     }
 
     /// <summary>The server's ledger from the replica's newest snapshot, or null when it sends none.</summary>
-    public static LedgerView? From(object? player)
+    public static LedgerView? From(object? player) => Extra<LedgerView>(player);
+
+    /// <summary>0.11.1: the server's World Map trade routes snapshot from the replica's newest snapshot, or null when it sends none.</summary>
+    public static TradeMapSnapshot? MapFrom(object? player) => Extra<TradeMapSnapshot>(player);
+
+    static T? Extra<T>(object? player) where T : class
     {
         try
         {
             return Read(Read(Read(player, "Session"), "CurrentSnapshot"), "Extras") is System.Collections.IEnumerable extras
-                ? extras.OfType<LedgerView>().FirstOrDefault()
+                ? extras.OfType<T>().FirstOrDefault()
                 : null;
         }
         catch (Exception) { return null; }

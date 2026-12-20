@@ -16,7 +16,6 @@ public sealed class EnginePlayerBases(World world) : IPlayerBaseHost
         var towns = world.Buildings.Towns;
         if (towns.Count == 0) yield break;
 
-        int playerFaction = world.Player.Faction;
         for (int i = 0; i < towns.Count; i++)
         {
             var t = towns[i];
@@ -28,7 +27,7 @@ public sealed class EnginePlayerBases(World world) : IPlayerBaseHost
             var center = new Vector2(t.Position.X, t.Position.Z);
             foreach (var sq in world.Squads.All)
             {
-                if (sq.Faction != playerFaction) continue;
+                if (!PlayerFactions.IsHuman(world, sq.Faction)) continue;
                 foreach (var cid in sq.Members)
                 {
                     if (!world.Characters.TryResolveNext(cid, out int slot)) continue;

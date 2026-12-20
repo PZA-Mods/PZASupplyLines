@@ -11,8 +11,19 @@ using HarmonyLib;
 using Meitou.Data.Ui;
 using Meitou.Game.Ui;
 using Meitou.Modding;
+using PZA.MeitouUi;
 
 namespace PZA.SupplyLines.Meitou.Ui;
+
+static class TradeMapSource
+{
+    /// <summary>Returns the server's synced map snapshot in a joined multiplayer game, or the local world's snapshot otherwise.</summary>
+    public static TradeMapSnapshot? Current()
+    {
+        var player = PzaUi.Player;
+        return LedgerRemote.Joined(player) ? LedgerRemote.MapFrom(player) : EconomyApi.MapSnapshot;
+    }
+}
 
 /// <summary>Public Meitou UI extension putting live caravan and smuggler markers on the World Map (works in both Meitou UI and Classic UI).</summary>
 sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExtension
@@ -31,7 +42,7 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
     IEnumerable<UiMapMarker> BuildMarkers(UiMapContext context)
     {
         if (!settings.Enabled || !settings.MapCaravans || admin?.Off == true) return [];
-        var snap = EconomyApi.MapSnapshot;
+        var snap = TradeMapSource.Current();
         if (snap == null || snap.Caravans.Length == 0) return [];
 
         var list = new List<UiMapMarker>(snap.Caravans.Length);
@@ -160,7 +171,7 @@ static class TradeMapLines
     {
         if (s_failed || s_settings is not { Enabled: true, MapRoutes: true } || s_admin?.Off == true) return;
         if (s_view is not { } view) return;
-        var snap = EconomyApi.MapSnapshot;
+        var snap = TradeMapSource.Current();
         if (snap == null || snap.Edges.Length == 0) return;
 
         try

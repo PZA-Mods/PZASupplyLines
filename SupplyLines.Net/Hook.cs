@@ -11,8 +11,10 @@ public static class Hook
     {
         context.RegisterSnapshotExtra<LedgerView>("ledger", new LedgerCodec());
         context.AddSystem("supply-ledger", _ => new LedgerSource(), SystemAnchor.AfterPart(StandardParts.Trade));
+        context.RegisterSnapshotExtra<TradeMapSnapshot>("map", new MapCodec());
+        context.AddSystem("supply-map", _ => new MapSource(), SystemAnchor.AfterPart(StandardParts.Trade));
         Admin.Register(context);
-        context.Log("multiplayer: the server sends the Supply Ledger to its players; admins on pza-admins.txt can run the supply commands");
+        context.Log("multiplayer: the server sends the Supply Ledger and World Map trade routes to its players; admins on pza-admins.txt can run the supply commands");
     }
 
     sealed class LedgerSource : ISnapshotSource
@@ -24,5 +26,16 @@ public static class Hook
     {
         public void Write(BinaryWriter writer, LedgerView extra) => extra.Write(writer);
         public LedgerView Read(BinaryReader reader) => LedgerView.Read(reader);
+    }
+
+    sealed class MapSource : ISnapshotSource
+    {
+        public object? Publish(World world) => EconomyApi.MapSnapshot;
+    }
+
+    sealed class MapCodec : ISnapshotExtraCodec<TradeMapSnapshot>
+    {
+        public void Write(BinaryWriter writer, TradeMapSnapshot extra) => extra.Write(writer);
+        public TradeMapSnapshot Read(BinaryReader reader) => TradeMapSnapshot.Read(reader);
     }
 }

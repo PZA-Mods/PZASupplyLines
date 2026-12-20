@@ -140,6 +140,97 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
         return dot >= 0 && dot + 1 < goodKey.Length ? goodKey[(dot + 1)..] : goodKey;
     }
 
+    const byte WireVersion = 1;
+    const int MaxWireEdges = 4096;
+    const int MaxWireCaravans = 512;
+    const int MaxWireString = 256;
+
+    /// <summary>Compact binary writer for multiplayer snapshot extras (<c>SupplyLines.Net</c>).</summary>
+    public void Write(BinaryWriter w)
+    {
+        w.Write(WireVersion);
+        w.Write(Hours);
+
+        int ec = Math.Min(Edges.Length, MaxWireEdges);
+        w.Write(ec);
+        for (int i = 0; i < ec; i++)
+        {
+            ref readonly var e = ref Edges[i];
+            w.Write(e.X1);
+            w.Write(e.Z1);
+            w.Write(e.X2);
+            w.Write(e.Z2);
+            w.Write(e.Risk);
+            w.Write((byte)Math.Clamp(e.ActiveCaravans, 0, 255));
+            byte flags = (byte)((e.HasSmuggler ? 1 : 0) | (e.SameFaction ? 2 : 0));
+            w.Write(flags);
+        }
+
+        int cc = Math.Min(Caravans.Length, MaxWireCaravans);
+        w.Write(cc);
+        for (int i = 0; i < cc; i++)
+        {
+            ref readonly var c = ref Caravans[i];
+            w.Write(c.Id);
+            w.Write(c.X);
+            w.Write(c.Z);
+            WriteShort(w, c.FromName);
+            WriteShort(w, c.ToName);
+            WriteShort(w, c.GoodKey);
+            w.Write((float)Math.Clamp(double.IsFinite(c.Amount) ? c.Amount : 0, 0, 1e9));
+            byte flags = (byte)((c.Smuggler ? 1 : 0) | (c.External ? 2 : 0));
+            w.Write(flags);
+        }
+    }
+
+    /// <summary>Reads a snapshot written by <see cref="Write"/> with strict bounds checks.</summary>
+    public static TradeMapSnapshot Read(BinaryReader r)
+    {
+        byte version = r.ReadByte();
+        if (version != WireVersion) throw new InvalidDataException($"unsupported TradeMapSnapshot version {version}");
+        double hours = r.ReadDouble();
+        if (!double.IsFinite(hours)) hours = 0;
+
+        int ec = r.ReadInt32();
+        if (ec < 0 || ec > MaxWireEdges) throw new InvalidDataException($"edge count out of range: {ec}");
+        var edges = new TradeRouteEdge[ec];
+        for (int i = 0; i < ec; i++)
+        {
+            float x1 = r.ReadSingle(), z1 = r.ReadSingle(), x2 = r.ReadSingle(), z2 = r.ReadSingle();
+            float risk = r.ReadSingle();
+            int active = r.ReadByte();
+            byte flags = r.ReadByte();
+            edges[i] = new TradeRouteEdge(x1, z1, x2, z2, risk, active, (flags & 1) != 0, (flags & 2) != 0);
+        }
+
+        int cc = r.ReadInt32();
+        if (cc < 0 || cc > MaxWireCaravans) throw new InvalidDataException($"caravan count out of range: {cc}");
+        var caravans = new TradeCaravanPin[cc];
+        for (int i = 0; i < cc; i++)
+        {
+            long id = r.ReadInt64();
+            float x = r.ReadSingle(), z = r.ReadSingle();
+            string from = ReadShort(r), to = ReadShort(r), good = ReadShort(r);
+            float amount = r.ReadSingle();
+            byte flags = r.ReadByte();
+            caravans[i] = new TradeCaravanPin(id, x, z, from, to, good, amount, (flags & 1) != 0, (flags & 2) != 0);
+        }
+
+        return new TradeMapSnapshot(hours, edges, caravans);
+    }
+
+    static void WriteShort(BinaryWriter w, string? s)
+    {
+        if (string.IsNullOrEmpty(s)) { w.Write(""); return; }
+        w.Write(s.Length <= MaxWireString ? s : s[..MaxWireString]);
+    }
+
+    static string ReadShort(BinaryReader r)
+    {
+        string s = r.ReadString();
+        return s.Length <= MaxWireString ? s : throw new InvalidDataException("TradeMapSnapshot string too long");
+    }
+
     static string NameOf(string id, IReadOnlyDictionary<string, string>? names) =>
         names != null && names.TryGetValue(id, out var n) && !string.IsNullOrWhiteSpace(n) ? n : id;
 

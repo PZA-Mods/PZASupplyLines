@@ -55,19 +55,6 @@ public sealed class SupplyLinesMod : IMod
         }
         else context.Log("multiplayer: this Meitou has no networked mod API; the ledger and admin commands are single player only");
 
-        if (!PzaAdmin.AddConsole(context, Strings.AdminUsage, "Supply Lines: status and admin commands",
-                call => PzaAdmin.Console(call, SupplyLinesSystem.AdminSubcommands, Strings.AdminHelp,
-                    () => SupplyLinesSystem.LocalStatus(version, call.Tick, call.Extras))))
-            context.Log("console: this Meitou has no mod console commands (0.25.0 adds them)");
-
-        // Multiplayer: the server sends the ledger to its players, on a Meitou with networked mod data (0.27.1 nightlies)
-        if (NetApi(context))
-        {
-            try { RegisterNet(context); }
-            catch (Exception e) when (e is not OutOfMemoryException) { context.Log($"multiplayer: players can't reach Supply Lines on a server ({e.Message})"); }
-        }
-        else context.Log("multiplayer: this Meitou has no networked mod API; the ledger and admin commands are single player only");
-
         // Optional Moonscript economy.read capability (declared optional in meitou.json)
         object? moon = context.HasDependency(MoonscriptId) ? context.Dependency<object>(MoonscriptId) : null;
         if (moon != null) MoonscriptLink.TryRegister(moon, context.Log);

@@ -15,6 +15,7 @@
     <Reference Include="Meitou.Data" HintPath="$(MeitouNetDir)Meitou.Data.dll" Private="false" />
     <Reference Include="Meitou.Simulation" HintPath="$(MeitouNetDir)Meitou.Simulation.dll" Private="false" />
     <Reference Include="MeitouClient" HintPath="$(MeitouNetDir)MeitouClient.dll" Private="false" />
+    <Reference Include="PZA.SupplyLines.Core" HintPath="$(MSBuildThisFileDirectory)../SupplyLines.Core/bin/$(Configuration)/net11.0/PZA.SupplyLines.Core.dll" Private="false" />
     <Reference Include="SupplyLines.Meitou" HintPath="$(MSBuildThisFileDirectory)../SupplyLines.Meitou/bin/$(Configuration)/net11.0/SupplyLines.Meitou.dll" Private="false" />
   </ItemGroup>
 </Project>

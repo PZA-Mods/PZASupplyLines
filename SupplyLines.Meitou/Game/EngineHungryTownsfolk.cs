@@ -20,13 +20,12 @@ public sealed class EngineHungryTownsfolk(World world, string[] siteNodeIds)
     public void Apply(Func<string, float?> levelOf)
     {
         var table = world.Characters;
-        int player = world.Player.Faction;
         var seen = new HashSet<CharacterId>();
         for (int slot = 0; slot < table.HighWater; slot++)
         {
             if (table.Cold(slot) is not { } cold) continue;
             var id = table.IdOf(slot);
-            if (cold.IsPlayer || cold.Faction == player || cold.SlaveState != 0 || cold.IsImprisoned) continue;
+            if (cold.IsPlayer || PlayerFactions.IsHuman(world, cold.Faction) || cold.SlaveState != 0 || cold.IsImprisoned) continue;
             if (cold.SquadId < 0 || world.Squads.Find(cold.SquadId) is not { } sq || !sq.TownOwn) continue;
             if (sq.Town < 0 || sq.Town >= siteNodeIds.Length || siteNodeIds[sq.Town].Length == 0) continue;
             seen.Add(id);

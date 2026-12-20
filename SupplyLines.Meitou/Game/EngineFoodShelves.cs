@@ -17,10 +17,9 @@ public sealed class EngineFoodShelves(World world, string[] siteNodeIds, Func<st
 
     public IEnumerable<ShopShelfView> Shops()
     {
-        int player = world.Player.Faction;
         foreach (var sq in world.Squads.All)
         {
-            if (sq.Faction == player || sq.Shop is not { Building: not null } shop) continue;
+            if (PlayerFactions.IsHuman(world, sq.Faction) || sq.Shop is not { Building: not null } shop) continue;
             if (sq.Town < 0 || sq.Town >= siteNodeIds.Length || siteNodeIds[sq.Town].Length == 0) continue;
             yield return new ShopShelfView(sq.Id, siteNodeIds[sq.Town], shop.NextRestockTick);
         }
