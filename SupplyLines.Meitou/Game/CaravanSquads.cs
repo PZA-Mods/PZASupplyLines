@@ -47,6 +47,12 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null)
     public long HandedOver, LostWithSquad, ArrivedWithSquad, GivenBack, Relinked;
     public IReadOnlyDictionary<long, int> ActiveSquads => _platoonOf;
 
+    /// <summary>0.11.3: live world (X, Z) position of a handed-off caravan's walking platoon, or null if not live.</summary>
+    public (double X, double Z)? LivePosition(long caravanId, ICaravanHost host) =>
+        _platoonOf.TryGetValue(caravanId, out int pid) && host.Look(pid) is { Dead: false, Size: > 0 } st
+            ? (st.Pos.X, st.Pos.Y)
+            : null;
+
     public static string TagOf(long caravanId) => TagPrefix + caravanId.ToString(CultureInfo.InvariantCulture);
 
     public static long CaravanOf(string? tag) =>

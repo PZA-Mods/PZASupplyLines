@@ -28,9 +28,10 @@ static class TradeMapSource
 /// <summary>Public Meitou UI extension putting live caravan and smuggler markers on the World Map (works in both Meitou UI and Classic UI).</summary>
 sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExtension
 {
-    static readonly Vector4 CaravanColour = new(1.00f, 0.82f, 0.28f, 0.95f);
-    static readonly Vector4 LiveSquadColour = new(0.40f, 0.95f, 0.85f, 0.95f);
-    static readonly Vector4 SmugglerColour = new(0.86f, 0.44f, 0.96f, 0.95f);
+    static readonly Vector4 CaravanColour = new(1.00f, 0.82f, 0.28f, 0.82f);
+    static readonly Vector4 LiveSquadColour = new(0.40f, 0.95f, 0.85f, 0.98f);
+    static readonly Vector4 SmugglerColour = new(0.76f, 0.38f, 0.88f, 0.80f);
+    static readonly Vector4 LiveSmugglerColour = new(1.00f, 0.48f, 0.92f, 0.98f);
 
     public string Id => "pza.supplylines.map";
 
@@ -50,7 +51,13 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
         {
             var c = snap.Caravans[i];
             if (!float.IsFinite(c.X) || !float.IsFinite(c.Z)) continue;
-            var colour = c.Smuggler ? SmugglerColour : c.External ? LiveSquadColour : CaravanColour;
+            var colour = (c.Smuggler, c.External) switch
+            {
+                (true, true) => LiveSmugglerColour,
+                (true, false) => SmugglerColour,
+                (false, true) => LiveSquadColour,
+                (false, false) => CaravanColour,
+            };
             string label = c.Smuggler ? "Smuggler" : "Caravan";
             list.Add(new UiMapMarker(
                 new Vector2(c.X, c.Z),

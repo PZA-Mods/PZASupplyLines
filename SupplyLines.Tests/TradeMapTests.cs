@@ -71,10 +71,40 @@ public class TradeMapTests
         Assert.Equal(TradeRouteKind.Smuggler, TradeMapSnapshot.Classify(smuggler));
 
         var pin = new TradeCaravanPin(7, 100, 200, "Shark", "Heft", "contraband", 12, Smuggler: true, External: false);
-        Assert.Equal("Type\tSmuggler\nRoute\tShark -> Heft\nCargo\t12 contraband", TradeMapSnapshot.CaravanTooltip(pin));
+        Assert.Equal("Type\tSmuggler (off-screen)\nRoute\tShark -> Heft\nCargo\t12 contraband", TradeMapSnapshot.CaravanTooltip(pin));
+
+        var liveSmuggler = pin with { External = true };
+        Assert.Equal("Type\tSmuggler (live squad)\nRoute\tShark -> Heft\nCargo\t12 contraband", TradeMapSnapshot.CaravanTooltip(liveSmuggler));
 
         var live = new TradeCaravanPin(8, 100, 200, "Farm", "Heft", "food.grain", 24, Smuggler: false, External: true);
         Assert.Equal("Type\tCaravan (live squad)\nRoute\tFarm -> Heft\nCargo\t24 grain", TradeMapSnapshot.CaravanTooltip(live));
+
+        var off = live with { External = false };
+        Assert.Equal("Type\tTrade caravan (off-screen)\nRoute\tFarm -> Heft\nCargo\t24 grain", TradeMapSnapshot.CaravanTooltip(off));
+    }
+
+    [Fact]
+    public void Capture_uses_live_squad_position_for_external_caravans()
+    {
+        var open = new Culture("open", new HashSet<Good>());
+        var uc = new Profile("United Cities", "United Cities");
+        var a = new Node("town:a", PlaceKind.Resource, uc, open) { X = 0, Z = 0, Residents = 10 };
+        a.Make[(int)Good.Grain] = 40; a.Stock[(int)Good.Grain] = 300;
+        var b = new Node("town:b", PlaceKind.Base, uc, open) { X = 5000, Z = 0, Residents = 120, Soldiers = 40 };
+        b.Stock[(int)Good.Grain] = 0;
+
+        var w = new SupplyWorld([a, b]);
+        var roads = new RoadGraph();
+        roads.Add("town:a", "town:b", 5000, baseHazard: 0.05);
+        w.Roads = roads;
+        for (int i = 0; i < 48 && w.Caravans.Count == 0; i++) w.Step(1.0);
+        Assert.NotEmpty(w.Caravans);
+
+        var c = w.Caravans[0];
+        c.External = true;
+        var snap = TradeMapSnapshot.Capture(w, null, id => id == c.Id ? (1234.5, -678.25) : null);
+        Assert.Equal(1234.5f, snap.Caravans[0].X, 2);
+        Assert.Equal(-678.25f, snap.Caravans[0].Z, 2);
     }
 
     [Fact]

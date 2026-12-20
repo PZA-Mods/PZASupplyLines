@@ -48,8 +48,11 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
     public TradeRouteEdge[] Edges { get; } = edges;
     public TradeCaravanPin[] Caravans { get; } = caravans;
 
-    /// <summary>Captures a fresh immutable snapshot from the simulation world.</summary>
-    public static TradeMapSnapshot Capture(SupplyWorld world, IReadOnlyDictionary<string, string>? names = null)
+    /// <summary>Captures a fresh immutable snapshot from the simulation world, using <paramref name="livePosition"/> for handed-off squads when available.</summary>
+    public static TradeMapSnapshot Capture(
+        SupplyWorld world,
+        IReadOnlyDictionary<string, string>? names = null,
+        Func<long, (double X, double Z)?>? livePosition = null)
     {
         var activeByEdge = new Dictionary<(string A, string B), (int Count, bool Smuggler)>(StringPairComparer.Instance);
         var caravans = new List<TradeCaravanPin>(world.Caravans.Count);
@@ -67,7 +70,9 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
                 }
             }
 
-            var (cx, cz) = world.CaravanPosition(c);
+            var (cx, cz) = c.External && livePosition?.Invoke(c.Id) is { } live
+                ? live
+                : world.CaravanPosition(c);
             if (!double.IsFinite(cx) || !double.IsFinite(cz)) continue;
 
             string fromName = NameOf(c.From, names);
@@ -127,7 +132,13 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
     /// <summary>Formats a Meitou map marker tooltip (tab-separated label/value rows).</summary>
     public static string CaravanTooltip(in TradeCaravanPin pin)
     {
-        string kind = pin.Smuggler ? "Smuggler" : pin.External ? "Caravan (live squad)" : "Trade caravan";
+        string kind = (pin.Smuggler, pin.External) switch
+        {
+            (true, true) => "Smuggler (live squad)",
+            (true, false) => "Smuggler (off-screen)",
+            (false, true) => "Caravan (live squad)",
+            (false, false) => "Trade caravan (off-screen)",
+        };
         string cargo = string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, pin.Amount):F0} {FriendlyGood(pin.GoodKey)}");
         return $"Type\t{kind}\nRoute\t{pin.FromName} -> {pin.ToName}\nCargo\t{cargo}";
     }

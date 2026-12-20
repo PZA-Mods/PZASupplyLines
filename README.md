@@ -1,5 +1,7 @@
 # PZA's Supply Lines (for Meitou)
 
+> **Version 0.11.3 (2026-12-20): live caravan map markers track real walking squads.** Handed-off caravans and smugglers now update their World Map marker to the actual walking platoon position every ~2 seconds instead of freezing at their handover spot, and tooltips explicitly show (live squad) vs (off-screen) for both caravans and smugglers.
+>
 > **Version 0.11.2 (2026-12-20): EconomyApi v4.** Added FindNodeByName(name), AddTreasury(node, catsDelta) (strictly conserved & clamped), and RecordEvent(key, node, ...) for optional cross-mod banking/economy integration.
 >
 > **Version 0.11.1 (2026-12-20): multiplayer World Map sync & Clans mode support.** SupplyLines.Net now sends the compact TradeMapSnapshot (map snapshot extra) so joined players see the World Map trade route lines and live caravan markers too. All five game adapters (EnginePurseScaler, EngineCaravanSquads, EnginePlayerBases, EngineFoodShelves, EngineHungryTownsfolk) now check world.Players.Of(faction) (PlayerFactions.IsHuman) across all human clans and dedicated-server seats rather than only Seat 0.

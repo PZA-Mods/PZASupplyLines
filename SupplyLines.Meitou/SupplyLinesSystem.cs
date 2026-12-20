@@ -59,6 +59,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     byte[]? _pendingSave;
     bool _captureOverflow;
     double _lastHour = double.NaN;
+    long _lastLiveMapTick;
     int _summaryDay = -1;
     double _lastStepMs;
     bool _failed;
@@ -77,7 +78,15 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         }
 
         double hours = world.GameHours;
-        if (!double.IsFinite(hours) || hours < _lastHour + 1.0) return;
+        if (!double.IsFinite(hours) || hours < _lastHour + 1.0)
+        {
+            if (_caravanSquads is { ActiveSquads.Count: > 0 } && _caravanHost != null && world.Tick >= _lastLiveMapTick + 60)
+            {
+                _lastLiveMapTick = world.Tick;
+                PublishMapSnapshot();
+            }
+            return;
+        }
 
         int steps = Math.Clamp((int)Math.Floor(hours - _lastHour), 1, MaxStepsPerTick);
         if (_catalog != null && _fauna != null)
@@ -117,7 +126,8 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
 
         if (settings.TwrImpacts && _catalog != null) ReadImpacts();
         ForwardNews();
-        EconomyApi.PublishMap(TradeMapSnapshot.Capture(_world, _names));
+        _lastLiveMapTick = world.Tick;
+        PublishMapSnapshot();
 
         int day = (int)(hours / 24.0);
         if (day != _summaryDay)
@@ -150,6 +160,17 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     }
 
     string NameOf(string id) => _names.TryGetValue(id, out var n) && n.Length > 0 ? n : id;
+
+    void PublishMapSnapshot()
+    {
+        if (_world == null) { EconomyApi.PublishMap(null); return; }
+        var squads = _caravanSquads;
+        var host = _caravanHost;
+        EconomyApi.PublishMap(TradeMapSnapshot.Capture(
+            _world,
+            _names,
+            squads != null && host != null ? id => squads.LivePosition(id, host) : null));
+    }
 
     /// <summary>0.10.2: a town that has eaten poorly lately holds its own people at a hungry level (EngineHungryTownsfolk).</summary>
     void HungryTownsfolk()
@@ -262,7 +283,8 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 log("linked to The Wasteland Remembers: supply news forwarded");
             }
             EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed);
-            EconomyApi.PublishMap(TradeMapSnapshot.Capture(_world, _names));
+            _lastLiveMapTick = world.Tick;
+            PublishMapSnapshot();
             if (population != null)
             {
                 var siteByNode = new Dictionary<string, int>(StringComparer.Ordinal);
