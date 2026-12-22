@@ -315,4 +315,20 @@ public class GameLayerTests
         Assert.Equal(5, nodes.Single(n => n.Id == "town:town").Make[(int)Good.Grain], 9);
         Assert.Equal(Math.Max(2.5 * 2, 2 * 1.0), nodes.Single(n => n.Id == "town:farm").Make[(int)Good.Grain], 9);
     }
+
+    /// <summary>0.12.1: contraband needs the ban and the markup in one culture (Trade Routes Intensified marks AI Cores up where they are legal).</summary>
+    [Fact]
+    public void Contraband_needs_the_ban_and_the_markup_in_the_same_culture()
+    {
+        static ItemSpec Item(string id) => new(id, id, ItemCatalog.RecordTypeItem, 0, 0, 0f, []);
+        var none = new HashSet<string>();
+        var cat = ItemCatalog.Build([Item("hashish"), Item("ai_core")], [],
+        [
+            new CultureSpec("empire", "empire", new HashSet<string> { "hashish" }, none, new Dictionary<string, float> { ["hashish"] = 12f }),
+            new CultureSpec("holy", "holy", new HashSet<string> { "ai_core" }, none, new Dictionary<string, float>()),
+            new CultureSpec("skeletons", "skeletons", none, none, new Dictionary<string, float> { ["ai_core"] = 1.5f }),
+        ]);
+        Assert.Equal(Good.Contraband, cat.Classify("hashish"));
+        Assert.Null(cat.Classify("ai_core"));
+    }
 }

@@ -1,5 +1,7 @@
 # PZA's Supply Lines (for Meitou)
 
+> **Version 0.12.1 (2026-12-22): works cleanly beside Trade Routes Intensified (Workshop 1658170081).** An item is contraband only when one culture both bans it and pays extra for it. Before, a ban in one place and a markup in another was enough, so with that mod AI Cores were sorted as contraband. Its other price changes stack with the shortage prices.
+>
 > **Version 0.12.0 (2026-12-21): Cats & Banking link, `<SupplyLines>` FCS caravan hooks, F10 caravan teleport.** Checked on Meitou `0.23.0`-`0.44.0`.
 > - `EconomyApi.Enabled` covers both the mod setting and the admin `supply off` switch. Bank events recorded through `EconomyApi.RecordEvent` (`bank_default`, `bank_deposit`, `bank_loan`) read as proper news lines, and the ledger's Treasuries tab shows the account summary from `CatsAndBanking.BankingApi` v1 when that mod is installed.
 > - Modders can put `<SupplyLines>` (or `<SupplyLines:Smuggler>`) in the name of an FCS squad template and set its faction: that faction's caravans (or smugglers) then use the template. No code needed.

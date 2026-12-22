@@ -181,23 +181,15 @@ public sealed class ItemCatalog
             }
         }
 
-        // 2. Contraband: illegal in at least one culture AND carries a culture trade-price markup (> 100%).
-        // This separates contraband drugs/crops (hashish, bloodrum, hemp) from illegal tech/books (AI Core, Holy Nation books).
-        var illegalMarkedUp = new HashSet<string>(StringComparer.Ordinal);
-        var illegalSet = new HashSet<string>(StringComparer.Ordinal);
-        var markupSet = new HashSet<string>(StringComparer.Ordinal);
+        // 2. Contraband: illegal in a culture that ITSELF pays a trade-price markup (> 100%) for it: banned and wanted in one place is what makes
+        // smuggling pay. This separates contraband drugs/crops (hashish, bloodrum, hemp) from illegal tech/books (AI Core, Holy Nation books).
+        // Until 0.12.1 the markup could come from any culture: with Trade Routes Intensified (1658170081) the skeletons, the Shek and the Hive
+        // pay more for AI Cores, the Holy Nation bans them, and AI Cores became contraband.
         foreach (var c in cultures)
-        {
-            foreach (var id in c.Illegal) illegalSet.Add(id);
-            foreach (var (id, factor) in c.Prices)
-                if (float.IsFinite(factor) && factor > 1.001f) markupSet.Add(id);
-        }
-        foreach (var id in illegalSet)
-            if (markupSet.Contains(id) && byId.TryGetValue(id, out var it) && it.RecordType == RecordTypeItem && !result.ContainsKey(id))
-            {
-                illegalMarkedUp.Add(id);
-                result[id] = Good.Contraband;
-            }
+            foreach (var id in c.Illegal)
+                if (c.Prices.TryGetValue(id, out float factor) && float.IsFinite(factor) && factor > 1.001f
+                    && byId.TryGetValue(id, out var it) && it.RecordType == RecordTypeItem)
+                    result.TryAdd(id, Good.Contraband);
 
         // 3. Water / neutral inputs (produced by wells or rain collectors: Function == Mine && Resource == 5, or Function == 26)
         var waterIds = new HashSet<string>(StringComparer.Ordinal);
