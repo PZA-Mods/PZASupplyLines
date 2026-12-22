@@ -63,6 +63,9 @@ public static class Strings
         "goods_stolen" => $"Goods went missing from {placeName}'s stores ({amount:0.##} {goodKey})",
         "townsfolk_downed" => $"{amount:F0} of {placeName}'s townsfolk were knocked out; their work is lost for a day",
         "townsfolk_killed" => $"{amount:F0} of {placeName}'s townsfolk were killed; the town is short of hands",
+        "bank_default" => $"Bank loan default at {placeName} ({amount:N0} cats unpaid)",
+        "bank_deposit" => $"Large bank deposit at {placeName} ({amount:N0} cats)",
+        "bank_loan" => $"Bank loan issued at {placeName} ({amount:N0} cats)",
         _ => $"Supply update at {placeName}: {key}",
     };
 

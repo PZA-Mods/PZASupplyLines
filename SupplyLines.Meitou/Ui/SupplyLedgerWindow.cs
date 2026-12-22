@@ -151,6 +151,7 @@ public static class SupplyLedgerWindow
 
         treasRows.Sort((a, b) => b.Mult.CompareTo(a.Mult));
         var tOut = new List<string>();
+        if (EconomyApi.BankSummary is { Length: > 0 } bank) tOut.Add(bank);
         if (baseLines.Count > 0) tOut.AddRange(baseLines);
         tOut.Add("--- Richest Hubs ---");
         tOut.AddRange(treasRows.Take(10).Select(x => x.Line));

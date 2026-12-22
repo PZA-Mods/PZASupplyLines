@@ -18,13 +18,22 @@ public static class EconomyApi
     static Game.ItemCatalog? s_catalog;
     static RuinRebuilder? s_rebuilder;
     static TownFed? s_fed;
+    static Func<bool>? s_enabled;
+    static volatile string? s_bankSummary;
     static volatile TradeMapSnapshot? s_map;
     static long s_generation;
 
     /// <summary>0.11.0: immutable snapshot of road edges and active caravans for lock-free World Map rendering.</summary>
     public static TradeMapSnapshot? MapSnapshot => s_map;
 
+    /// <summary>0.12.0: true when Supply Lines is attached and actively running (covers both the mod setting and the admin <c>supply off</c> switch).</summary>
+    public static bool Enabled => Active && (s_enabled == null || s_enabled());
+
+    /// <summary>0.12.0: optional one-line bank summary read from <c>CatsAndBanking.BankingApi</c> v1 when installed; null otherwise.</summary>
+    internal static string? BankSummary => s_bankSummary;
+
     internal static void PublishMap(TradeMapSnapshot? snapshot) => s_map = snapshot;
+    internal static void PublishBank(string? summary) => s_bankSummary = summary;
 
     internal static long NewWorld()
     {
@@ -33,19 +42,22 @@ public static class EconomyApi
         s_catalog = null;
         s_rebuilder = null;
         s_fed = null;
+        s_enabled = null;
+        s_bankSummary = null;
         s_map = null;
         return ++s_generation;
     }
 
     internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null,
-        RuinRebuilder? rebuilder = null, TownFed? fed = null)
+        RuinRebuilder? rebuilder = null, TownFed? fed = null, Func<bool>? isEnabled = null)
     {
         s_world = world;
         s_names = names;
         s_catalog = world == null ? null : catalog;
         s_rebuilder = world == null ? null : rebuilder;
         s_fed = world == null ? null : fed;
-        if (world == null) s_map = null;
+        s_enabled = world == null ? null : isEnabled;
+        if (world == null) { s_map = null; s_bankSummary = null; }
     }
 
     /// <summary>v3 (0.10.2): the place's fed share over about the last day (1 = ate all it needed; 1 when unknown or off).</summary>

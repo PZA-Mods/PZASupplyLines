@@ -142,4 +142,30 @@ public class TradeMapTests
         using var br = new BinaryReader(bad);
         Assert.Throws<InvalidDataException>(() => TradeMapSnapshot.Read(br));
     }
+
+    [Fact]
+    public void CaravanTemplates_parses_fcs_tags_and_picks_deterministically()
+    {
+        Assert.Equal(Meitou.Game.CaravanTemplateKind.None, Meitou.Game.CaravanTemplates.ParseTag("Ordinary Caravan"));
+        Assert.Equal(Meitou.Game.CaravanTemplateKind.Caravan, Meitou.Game.CaravanTemplates.ParseTag("<SupplyLines> Swamper Caravan"));
+        Assert.Equal(Meitou.Game.CaravanTemplateKind.Smuggler, Meitou.Game.CaravanTemplates.ParseTag("Hashish Runner <supplylines:smuggler>"));
+
+        var t = Meitou.Game.CaravanTemplates.Build(
+        [
+            ("swamp_caravan_b", "<SupplyLines> Swamper Caravan B", "swampers"),
+            ("swamp_caravan_a", "<SupplyLines> Swamper Caravan A", "swampers"),
+            ("swamp_smuggler", "<SupplyLines:Smuggler> Hashish Runner", "swampers"),
+            ("hn_caravan", "<SupplyLines> Holy Caravan", "holy"),
+            ("ignored", "Plain Patrol", "holy"),
+        ]);
+
+        Assert.Equal(3, t.CaravanCount);
+        Assert.Equal(1, t.SmugglerCount);
+
+        Assert.Equal("swamp_caravan_a", t.Pick("swampers", smuggler: false, caravanId: 0, fallback: "default"));
+        Assert.Equal("swamp_caravan_b", t.Pick("swampers", smuggler: false, caravanId: 1, fallback: "default"));
+        Assert.Equal("swamp_smuggler", t.Pick("swampers", smuggler: true, caravanId: 0, fallback: "default"));
+        Assert.Equal("hn_caravan", t.Pick("holy", smuggler: true, caravanId: 0, fallback: "default"));
+        Assert.Equal("default", t.Pick("uc", smuggler: false, caravanId: 0, fallback: "default"));
+    }
 }

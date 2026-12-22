@@ -1,5 +1,10 @@
 # PZA's Supply Lines (for Meitou)
 
+> **Version 0.12.0 (2026-12-21): Cats & Banking link, `<SupplyLines>` FCS caravan hooks, F10 caravan teleport.** Checked on Meitou `0.23.0`-`0.44.0`.
+> - `EconomyApi.Enabled` covers both the mod setting and the admin `supply off` switch. Bank events recorded through `EconomyApi.RecordEvent` (`bank_default`, `bank_deposit`, `bank_loan`) read as proper news lines, and the ledger's Treasuries tab shows the account summary from `CatsAndBanking.BankingApi` v1 when that mod is installed.
+> - Modders can put `<SupplyLines>` (or `<SupplyLines:Smuggler>`) in the name of an FCS squad template and set its faction: that faction's caravans (or smugglers) then use the template. No code needed.
+> - Two F10 debug commands teleport the selected characters to the nearest live caravan, or to the nearest caravan of any kind.
+>
 > **Version 0.11.3 (2026-12-20): live caravan map markers track real walking squads.** Handed-off caravans and smugglers now update their World Map marker to the actual walking platoon position every ~2 seconds instead of freezing at their handover spot, and tooltips explicitly show (live squad) vs (off-screen) for both caravans and smugglers.
 >
 > **Version 0.11.2 (2026-12-20): EconomyApi v4.** Added FindNodeByName(name), AddTreasury(node, catsDelta) (strictly conserved & clamped), and RecordEvent(key, node, ...) for optional cross-mod banking/economy integration.

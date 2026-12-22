@@ -232,8 +232,14 @@ public class CaravanClaimTests
 
         try
         {
-            EconomyApi.Attach(w, names);
+            bool enabled = true;
+            EconomyApi.Attach(w, names, isEnabled: () => enabled);
             Assert.True(EconomyApi.Version >= 4);
+            Assert.True(EconomyApi.Enabled);
+            enabled = false;
+            Assert.False(EconomyApi.Enabled);
+            enabled = true;
+            Assert.True(EconomyApi.Enabled);
             Assert.Equal("town:traders_edge", EconomyApi.FindNodeByName("trader's edge"));
             Assert.Null(EconomyApi.FindNodeByName("Nonexistent"));
 
@@ -250,6 +256,7 @@ public class CaravanClaimTests
 
             Assert.True(EconomyApi.RecordEvent("bank_deposit", "town:traders_edge", "", "Traders Guild", "cats", 5000));
             Assert.Contains(w.Events, e => e.Key == "bank_deposit" && e.Node == "town:traders_edge" && e.Amount == 5000);
+            Assert.Equal("Bank loan default at Trader's Edge (700 cats unpaid)", Strings.NewsLine("bank_default", "Trader's Edge", "cats", 700));
         }
         finally
         {

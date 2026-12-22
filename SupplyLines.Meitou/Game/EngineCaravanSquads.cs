@@ -2,6 +2,8 @@
 // Resolves SpawnPlatoon and DespawnPlatoon by parameter shape (matching Dustlife's EngineSquads) so one build runs on Meitou 0.21.0+.
 using System.Numerics;
 using System.Reflection;
+using Meitou.Data.Fcs;
+using Meitou.Data.Gameplay;
 using Meitou.Simulation;
 using Meitou.Simulation.Factions;
 using Meitou.Simulation.Population;
@@ -86,5 +88,21 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
             var p = table.Next[s].Position;
             into.Add(new Vector2(p.X, p.Z));
         }
+    }
+
+    /// <summary>0.12.0: scans loaded FCS SquadTemplate records tagged with <c>&lt;SupplyLines&gt;</c> or <c>&lt;SupplyLines:Smuggler&gt;</c>.</summary>
+    public static CaravanTemplates ScanTemplates(PopulationData data)
+    {
+        var entries = new List<(string Id, string Name, string Faction)>();
+        foreach (var rec in data.Db.OfType(FcsRecordType.SquadTemplate))
+        {
+            if (CaravanTemplates.ParseTag(rec.Name) == CaravanTemplateKind.None) continue;
+            int fi = data.SpawnFactionOf(SquadTemplate.From(rec));
+            if (fi < 0 || fi >= data.Factions.Count) continue;
+            string factionId = data.Factions[fi].Id;
+            if (!string.IsNullOrEmpty(factionId))
+                entries.Add((rec.StringId, rec.Name, factionId));
+        }
+        return entries.Count == 0 ? CaravanTemplates.Empty : CaravanTemplates.Build(entries);
     }
 }

@@ -35,10 +35,11 @@ public sealed class CaravanSquadConfig
 /// If a handed-over squad is wiped out, its cargo leaves the ledger as <c>Lost</c> for good (claim C2).
 /// On load, <see cref="Relink"/> rebinds surviving tagged squads; missing squads stay off screen (risk table 12).
 /// </summary>
-public sealed class CaravanSquads(CaravanSquadConfig? cfg = null)
+public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplates? templates = null)
 {
     public const string TagPrefix = EconomyApi.CaravanTagPrefix;
     public CaravanSquadConfig Cfg { get; } = cfg ?? new CaravanSquadConfig();
+    readonly CaravanTemplates _templates = templates ?? CaravanTemplates.Empty;
 
     readonly Dictionary<long, int> _platoonOf = [];
     readonly Dictionary<long, int> _farCount = [];
@@ -152,7 +153,8 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null)
             if (dist < Cfg.MinRadius || dist > Cfg.HandOverRadius) continue;
 
             var goal = new Vector2((float)dest.X, (float)dest.Z);
-            int platoonId = host.Spawn(c.Faction, Cfg.DefaultTemplate, c.From, pos, goal, TagOf(c.Id));
+            string templateId = _templates.Pick(c.Faction, c.Smuggler, c.Id, Cfg.DefaultTemplate);
+            int platoonId = host.Spawn(c.Faction, templateId, c.From, pos, goal, TagOf(c.Id));
             if (platoonId >= 0)
             {
                 c.External = true;

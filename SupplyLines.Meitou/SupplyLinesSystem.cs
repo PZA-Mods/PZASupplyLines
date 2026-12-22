@@ -39,6 +39,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     EngineHungryTownsfolk? _hungry;
     bool _hungryOn;
     readonly ChronicleLink _chronicle = new();
+    readonly BankingLink _banking = new();
     readonly List<Vector2> _playerPos = [];
     CaravanSquads? _caravanSquads;
     EngineCaravanSquads? _caravanHost;
@@ -54,7 +55,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     readonly PlayerBaseSync _playerBaseSync = new();
     EnginePlayerBases? _playerBaseHost;
     long _lastNewsSeq;
-    bool _dustlifeSaid, _composerSaid, _twrSaid, _impactsSaid;
+    bool _dustlifeSaid, _composerSaid, _twrSaid, _impactsSaid, _bankingSaid;
 
     byte[]? _pendingSave;
     bool _captureOverflow;
@@ -126,6 +127,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
 
         if (settings.TwrImpacts && _catalog != null) ReadImpacts();
         ForwardNews();
+        if (_banking.Bound) EconomyApi.PublishBank(_banking.ReadSummary(world));
         _lastLiveMapTick = world.Tick;
         PublishMapSnapshot();
 
@@ -282,7 +284,12 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 _twrSaid = true;
                 log("linked to The Wasteland Remembers: supply news forwarded");
             }
-            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed);
+            if (_banking.Probe())
+            {
+                if (!_bankingSaid) { _bankingSaid = true; log("linked to Cats and Banking: reading bank account summary for the Ledger"); }
+                EconomyApi.PublishBank(_banking.ReadSummary(world));
+            }
+            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed, () => settings.Enabled && admin?.Off != true && !_failed);
             _lastLiveMapTick = world.Tick;
             PublishMapSnapshot();
             if (population != null)
@@ -290,7 +297,10 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 var siteByNode = new Dictionary<string, int>(StringComparer.Ordinal);
                 for (int i = 0; i < _siteNodeIds.Length; i++)
                     if (_siteNodeIds[i].Length > 0) siteByNode.TryAdd(_siteNodeIds[i], i);
-                _caravanSquads = new CaravanSquads();
+                var templates = EngineCaravanSquads.ScanTemplates(data);
+                if (templates.CaravanCount > 0 || templates.SmugglerCount > 0)
+                    log($"custom caravan templates: {templates.CaravanCount} caravan, {templates.SmugglerCount} smuggler ({CaravanTemplates.CaravanTag} FCS tag)");
+                _caravanSquads = new CaravanSquads(templates: templates);
                 _caravanHost = new EngineCaravanSquads(world, data, population, siteByNode);
             }
             _lastNewsSeq = _world.Events.Count > 0 ? _world.Events[^1].Seq : 0;

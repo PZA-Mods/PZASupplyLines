@@ -1,4 +1,5 @@
 // PZA's Supply Lines for Meitou: mod entry. Author: PZA. Licence: GPLv3 or later.
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.Loader;
 using Meitou.Modding;
@@ -33,6 +34,8 @@ public sealed class SupplyLinesMod : IMod
         context.AddSystem(RefugeeSaveSystem.Name, _ => new RefugeeSaveSystem(refugees), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddDebugCommand("Supply Lines: readout (/supply)", _ => MoonscriptLink.Readout(8));
         context.AddDebugCommand("Supply Lines: open / close ledger (Shift+U)", _ => { SupplyLedgerWindow.Toggle(); return "ledger"; });
+        context.AddDebugCommand("Supply Lines: teleport selected to nearest live caravan", ctx => TeleportToCaravan(ctx, preferLive: true));
+        context.AddDebugCommand("Supply Lines: teleport selected to nearest caravan (any)", ctx => TeleportToCaravan(ctx, preferLive: false));
 
         PzaUi.Log = context.Log;
         PzaUi.Install(context);
@@ -58,6 +61,37 @@ public sealed class SupplyLinesMod : IMod
         // Optional Moonscript economy.read capability (declared optional in meitou.json)
         object? moon = context.HasDependency(MoonscriptId) ? context.Dependency<object>(MoonscriptId) : null;
         if (moon != null) MoonscriptLink.TryRegister(moon, context.Log);
+    }
+
+    static string TeleportToCaravan(DebugCommandContext ctx, bool preferLive)
+    {
+        if (ctx.Selected.Count == 0) return "select at least one character first";
+        var snap = EconomyApi.MapSnapshot;
+        if (snap == null || snap.Caravans.Length == 0) return "no active caravans on the roads yet";
+
+        var from = new Vector2(ctx.Target.X, ctx.Target.Z);
+        TradeCaravanPin? bestLive = null;
+        float bestLiveD2 = float.MaxValue;
+        TradeCaravanPin? bestAny = null;
+        float bestAnyD2 = float.MaxValue;
+
+        for (int i = 0; i < snap.Caravans.Length; i++)
+        {
+            var c = snap.Caravans[i];
+            if (!float.IsFinite(c.X) || !float.IsFinite(c.Z)) continue;
+            float dx = c.X - from.X, dz = c.Z - from.Y;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < bestAnyD2) { bestAnyD2 = d2; bestAny = c; }
+            if (c.External && d2 < bestLiveD2) { bestLiveD2 = d2; bestLive = c; }
+        }
+
+        var chosen = preferLive ? (bestLive ?? bestAny) : bestAny;
+        if (chosen is not { } pin) return "no valid caravan position";
+
+        ctx.Enqueue(new DebugTeleport(ctx.Selected, new Vector3(pin.X, 0f, pin.Z)) { Tick = ctx.Tick });
+        string kind = pin.Smuggler ? "smuggler" : "caravan";
+        string mode = pin.External ? "live squad" : "off-screen";
+        return $"teleported {ctx.Selected.Count} to {kind} ({mode}: {pin.FromName} -> {pin.ToName}) at {pin.X:0}, {pin.Z:0}";
     }
 
     static bool NetApi(ModContext context) => context.GetType().GetMethod("RegisterSnapshotExtra") is not null;
