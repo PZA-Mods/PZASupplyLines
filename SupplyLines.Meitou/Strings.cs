@@ -23,6 +23,7 @@ public static class Strings
           supply ledger [place]    the ledger's summary, or one place's shortages, prices and treasury
           supply stock <place>     a place's stores, good by good
           supply treasure [now|go]    the rich caravan and its stolen route; now: plan one, go: send it off
+          supply squads            the live caravan squads: who walks, who guards, who fights
           supply on | off          run or stop Supply Lines in this world (saved with the world)
           supply reset [--yes]     start every place again from day one (without --yes: says what it would clear)
           supply reload            nothing to re-read: the settings are live and it reads no data files of its own

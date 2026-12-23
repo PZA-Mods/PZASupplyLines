@@ -6,7 +6,7 @@ namespace PZA.SupplyLines.Meitou;
 
 public sealed partial class SupplyLinesSystem
 {
-    public static readonly string[] AdminSubcommands = ["on", "off", "reset", "reload", "ledger", "stock", "treasure"];
+    public static readonly string[] AdminSubcommands = ["on", "off", "reset", "reload", "ledger", "stock", "treasure", "squads"];
 
     static readonly WeakReference<SupplyLinesSystem?> s_local = new(null);
     static long s_localTick = long.MinValue / 2;
@@ -35,7 +35,7 @@ public sealed partial class SupplyLinesSystem
         string on = admin?.Off == true ? "off (supply off, saved with the world)" : !settings.Enabled ? "off (the Supply Lines setting)" : "on";
         return _world is not { } w
             ? $"{on}; no world yet"
-            : $"{on}; {w.Nodes.Count} places, {w.Caravans.Count} caravans, {w.Nodes.Count(n => n.Besieged)} besieged, " +
+            : $"{on}; {w.Nodes.Count} places, {w.Caravans.Count} caravans ({w.Caravans.Count(c => c.Smuggler)} smugglers), {w.Nodes.Count(n => n.Besieged)} besieged, " +
               $"{w.Nodes.Count(n => w.Shortage(n, "food") > 0.02)} short of food" + (_caravanSquads is { } live ? "; " + live.Summary() : "");
     }
 
@@ -62,6 +62,7 @@ public sealed partial class SupplyLinesSystem
             "ledger" => Ledger(w, rest),
             "stock" => rest.Length == 0 ? "which place? supply stock <place>" : Stock(w, rest),
             "treasure" => TreasureCommand(w, rest),
+            "squads" => Squads(),
             _ => "no such subcommand",
         };
     }
@@ -94,6 +95,13 @@ public sealed partial class SupplyLinesSystem
         var named = w.Nodes.Select(n => (n.Id, Name: NameOf(n.Id))).ToList();
         return named.FirstOrDefault(n => n.Name.Equals(place, StringComparison.OrdinalIgnoreCase)).Id
                ?? named.FirstOrDefault(n => n.Name.Contains(place, StringComparison.OrdinalIgnoreCase)).Id;
+    }
+
+    string Squads()
+    {
+        if (_caravanSquads is not { } live || _caravanHost is not Game.EngineCaravanSquads host) return "none";
+        var ids = live.ActiveSquads.Values.Concat(live.Guards.Keys).ToList();
+        return ids.Count == 0 ? "no live caravan squads" : string.Join("\n", ids.Select(host.Describe));
     }
 
     string Ledger(SupplyWorld w, string place)

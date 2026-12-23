@@ -1,5 +1,7 @@
 # PZA's Supply Lines (for Meitou)
 
+> **Version 0.13.2 (2026-12-23): attacked caravans fight back together** (reported by Lambda!). 0.13.1's walking orders beat every goal of a character's own mind, so only the person attacked stopped and the rest walked on. While anyone in a live caravan fights, nobody holds a walking order; hired guards protect the one attacked. They walk on once it is over. A guard squad off on a chase does not hold the caravan up. New: `supply squads` lists the live squads, and `supply status` counts smugglers.
+>
 > **Version 0.13.1 (2026-12-23): live caravans walk to their town.** Near the player an ordinary caravan or smuggler squad used to follow the game's own caravan routine and could stall in a town. It now gets the same walking orders as the rich caravan. When it arrives, its goods count at once, even while you watch; the squad then goes back to the game's routine and is taken off once out of sight.
 >
 > **Version 0.13.0 (2026-12-22, first released as part of 0.13.1): rich caravans and stolen routes** (Lambda!'s idea).
@@ -79,6 +81,7 @@ Type `supply` in the game's console (Meitou 0.25.0 or later).
 | `supply ledger [place]` | admin | the ledger's summary, or one place's shortages, prices and treasury |
 | `supply stock <place>` | admin | a place's stores, good by good |
 | `supply treasure [now\|go\|give]` | admin | the rich caravan's state; `now` plans one, `go` sends it off, `give` puts its route in your bag |
+| `supply squads` | admin | the live caravan squads: each member's order, task and whether they fight |
 
 **Who is an admin.** Single player, or the server's own console. In a multiplayer game (Meitou 0.27.1 nightlies), a player whose identity
 is a line of `multiplayer/pza-admins.txt` in the server's data folder (`%LOCALAPPDATA%\Meitou` on Windows); the server's `players` list

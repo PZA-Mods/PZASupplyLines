@@ -84,13 +84,49 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
         if (lead >= 0) Guard(Standing(platoonId), lead);
     }
 
-    public void Release(int platoonId)
+    public bool Fighting(int platoonId) =>
+        Standing(platoonId).Any(s => world.Characters.Cold(s) is { InCombat: true, Medical: not { Incapacitated: true } });
+
+    /// <summary>One line per squad member: id, order, own task, in combat, place.</summary>
+    public string Describe(int platoonId)
+    {
+        var slots = Standing(platoonId);
+        int lead = LeadOf(slots);
+        return $"squad {platoonId}: " + string.Join(" | ", slots.Select(s =>
+        {
+            var c = world.Characters.Cold(s)!;
+            var p = world.Characters.Next[s].Position;
+            var id = world.Characters.IdOf(s);
+            return FormattableString.Invariant($"{id.Slot}.{id.Generation}{(s == lead ? " LEAD" : "")}{(SquadRegistry.IsAnimal(c) ? " animal" : "")}{(c.Medical is { Incapacitated: true } ? " down" : "")}{(c.InCombat ? " FIGHTS" : "")} order {c.OrderQueue.Front?.Row.ToString() ?? "none"} does {c.Running?.Row.ToString() ?? "-"} at {p.X:F0},{p.Z:F0}");
+        }));
+    }
+
+    readonly Dictionary<int, CharacterId> _defended = [];
+
+    public void Defend(int guardPlatoon, int caravanPlatoon)
+    {
+        bool Fights(int s) => world.Characters.Cold(s) is { InCombat: true, Medical: not { Incapacitated: true } };
+        var van = Standing(caravanPlatoon);
+        // the first one seen fighting is the one attacked: stay with it while it fights, then take the next
+        int whom = _defended.TryGetValue(guardPlatoon, out var last) ? van.Where(s => world.Characters.IdOf(s) == last && Fights(s)).DefaultIfEmpty(-1).First() : -1;
+        if (whom < 0) whom = van.Where(Fights).DefaultIfEmpty(-1).First();
+        if (whom < 0) return;
+        _defended[guardPlatoon] = world.Characters.IdOf(whom);
+        Guard(Standing(guardPlatoon), whom);
+    }
+
+    public void StandDown(int platoonId)
     {
         foreach (int s in Standing(platoonId))
         {
             var q = world.Characters.Cold(s)!.OrderQueue;
             if (q.Front?.Row is TaskType.MoveCusOrdered or TaskType.Bodyguard or TaskType.StayCloseToTarget) q.Clear();
         }
+    }
+
+    public void Release(int platoonId)
+    {
+        StandDown(platoonId);
         PopulationSystem.HoldPlatoon(world, platoonId, false);
     }
 

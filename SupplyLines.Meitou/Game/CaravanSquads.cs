@@ -19,6 +19,12 @@ public interface ICaravanHost
     void March(int platoonId, Vector2 goal) { }
     /// <summary>0.13.0: a loaded squad guards another's leader.</summary>
     void Escort(int platoonId, int leadPlatoon) { }
+    /// <summary>0.13.2: whether anyone standing in this squad is in combat.</summary>
+    bool Fighting(int platoonId) => false;
+    /// <summary>0.13.2: guards of another faction do not help by themselves: they protect whoever of the caravan is fighting.</summary>
+    void Defend(int guardPlatoon, int caravanPlatoon) { }
+    /// <summary>0.13.2: takes our orders off a squad so its own minds decide; it stays held.</summary>
+    void StandDown(int platoonId) { }
     /// <summary>0.13.1: takes our orders and hold off a squad: the game's own caravan routine has it from here.</summary>
     void Release(int platoonId) { }
 }
@@ -54,6 +60,9 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
     public TreasureRuns? Treasure { get; init; }
     readonly Dictionary<int, long> _guards = [];
     public IReadOnlyDictionary<int, long> Guards => _guards;
+    /// <summary>0.13.2: steers left before a caravan that was in a fight is ordered on again.</summary>
+    readonly Dictionary<long, int> _fight = [];
+    const int CalmSteers = 5;
     /// <summary>0.13.1: squads whose goods are delivered while the player was near; taken off once out of sight.</summary>
     readonly HashSet<int> _done = [];
     public IReadOnlyCollection<int> Done => _done;
@@ -222,8 +231,23 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
     /// to its town (0.13.1; the rich one since 0.13.0): on its own a loaded squad follows the game's routine and may never get there. Guards keep to their caravan while it is a live squad; without it they are taken off once out of sight, or walk on.</summary>
     public void Steer(SupplyWorld world, ICaravanHost host)
     {
+        // An order beats every goal of a character's own mind, helping a squad mate included: while anyone in the caravan or its guards fights,
+        // nobody holds one of ours (0.13.2; before, only the attacked one stopped and the rest walked on).
+        foreach (long gone in _fight.Keys.Where(k => !_platoonOf.ContainsKey(k)).ToList()) _fight.Remove(gone);
         foreach (var (id, platoon) in _platoonOf)
         {
+            var all = _guards.Where(g => g.Value == id).Select(g => g.Key).Append(platoon).ToList();
+            // a guard squad off on a chase does not hold the caravan up
+            bool Near(int p) => p == platoon || (host.Look(p) is { } a && host.Look(platoon) is { } b && Vector2.Distance(a.Pos, b.Pos) <= Cfg.GuardLeash);
+            if (all.Any(p => host.Fighting(p) && Near(p))) _fight[id] = CalmSteers;
+            else if (_fight.TryGetValue(id, out int calm)) { if (calm <= 1) _fight.Remove(id); else _fight[id] = calm - 1; }
+            if (!_fight.ContainsKey(id)) continue;
+            host.StandDown(platoon);
+            foreach (int p in all) if (p != platoon) host.Defend(p, platoon);
+        }
+        foreach (var (id, platoon) in _platoonOf)
+        {
+            if (_fight.ContainsKey(id)) continue;
             if (world.FindCaravan(id) is not { } van || world.Find(van.To) is not { } town || host.Look(platoon) is not { Dead: false, Size: > 0 } st) continue;
             var end = new Vector2((float)town.X, (float)town.Z);
             if (Vector2.Distance(st.Pos, end) > Cfg.GoalRadius / 2) host.March(platoon, end);
@@ -233,6 +257,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             if (host.Look(guard) is not { Dead: false, Size: > 0 } g) { _guards.Remove(guard); continue; }
             if (_platoonOf.TryGetValue(cid, out int pid) && host.Look(pid) is { Dead: false, Size: > 0 } c)
             {
+                if (_fight.ContainsKey(cid)) continue;
                 host.Escort(guard, pid);
                 if (world.FindCaravan(cid) is not { } live || world.Find(live.To) is not { } dest) continue;
                 var goal = new Vector2((float)dest.X, (float)dest.Z);

@@ -175,7 +175,11 @@ public sealed class TreasureRunsTests
         public bool GiveBack(int id) => Squads.Remove(id);
         public bool InSight;
         public readonly List<(int Id, Vector2 Goal)> Marched = [];
-        public readonly List<int> Released = [];
+        public readonly List<int> Released = [], Stood = [], Escorted = [], Defended = [];
+        public readonly HashSet<int> InFight = [];
+        public bool Fighting(int id) => InFight.Contains(id);
+        public void StandDown(int id) => Stood.Add(id);
+        public void Defend(int guard, int van) => Defended.Add(guard);
         public bool Loaded(int id) => InSight;
         public void March(int id, Vector2 goal) => Marched.Add((id, goal));
         public void Release(int id) => Released.Add(id);
@@ -255,6 +259,38 @@ public sealed class TreasureRunsTests
         Assert.Empty(after.Done);
         Assert.Empty(host.Squads);
         Balanced(w);
+    }
+
+    [Fact]
+    public void An_attacked_caravan_drops_its_walking_orders_until_the_fight_is_over()
+    {
+        var w = World();
+        var t = new TreasureRuns { LoadHours = 0 };
+        t.TryPlan(w); t.Step(w);
+        var (x, z) = w.CaravanPosition(w.FindCaravan(t.CaravanId)!);
+        var host = new Host { InSight = true };
+        var squads = new CaravanSquads { Treasure = t };
+        squads.Sync(w, host, [new((float)x + 4000, (float)z)]);
+        int van = squads.ActiveSquads[t.CaravanId];
+        Assert.Equal(2, squads.Guards.Count);
+
+        host.Marched.Clear();
+        host.InFight.Add(van);
+        squads.Steer(w, host);
+        Assert.Empty(host.Marched);
+        Assert.Equal([van], host.Stood);
+        Assert.Equal(squads.Guards.Keys.Order(), host.Defended.Order());
+
+        host.InFight.Clear();                                                                   // a short gap is not the end of a fight
+        squads.Steer(w, host);
+        Assert.Empty(host.Marched);
+        for (int i = 0; i < 6; i++) squads.Steer(w, host);
+        Assert.NotEmpty(host.Marched);
+
+        host.Marched.Clear();
+        host.InFight.Add(squads.Guards.Keys.First());                                           // an attack on a guard counts too
+        squads.Steer(w, host);
+        Assert.Empty(host.Marched);
     }
 
     [Fact]
