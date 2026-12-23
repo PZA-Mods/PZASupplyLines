@@ -51,6 +51,11 @@ static class Program
             foreach (var rule in new[] { "priced", "other_untouched", "bought", "sold", "buyback_ignored" })
                 fz.Expect(fz.Counted(rule) > 0, $"rule '{rule}' never fired in {fz.Case} cases");
         }),
+        new("supply.treasure", 400, TreasureFuzz, fz =>
+        {
+            foreach (var rule in new[] { "planned", "departed", "arrived", "lost", "called_off", "revealed", "reloaded", "refused" })
+                fz.Expect(fz.Counted(rule) > 0, $"rule '{rule}' never fired in {fz.Case} cases");
+        }),
         new("supply.squads", 800, SquadsFuzz, fz =>
         {
             foreach (var rule in new[] { "handed_over", "lost_squad", "arrived_squad", "given_back" })
@@ -571,7 +576,8 @@ static class Program
             Live.TryGetValue(platoonId, out var s) ? (s.Dead, s.Size, s.Pos) : null;
         public IEnumerable<(int PlatoonId, string Tag)> Tagged() => Live.Select(kv => (kv.Key, kv.Value.Tag));
         public bool GiveBack(int platoonId) => Live.Remove(platoonId);
-        public bool Loaded(int platoonId) => false;
+        public bool InSight;
+        public bool Loaded(int platoonId) => InSight;
     }
 
     static void SquadsFuzz(PzaFuzz fz)
@@ -589,6 +595,7 @@ static class Program
         var squads = new CaravanSquads();
         for (int h = 0; h < 24 * 8; h++)
         {
+            host.InSight = fz.Chance(0.4);
             w.Step(1);
             if (w.Caravans.Count == 0) continue;
             var c0 = w.Caravans[0];
@@ -728,6 +735,68 @@ static class Program
             foreach (var g in Goods.All)
                 if (!fz.Expect(w.LedgerError(g) <= SupplyWorld.LedgerTolerance, $"shock ledger off for {Goods.Key(g)}")) return;
         }
+    }
+
+    /// <summary>0.13.0: the rich caravan over a random line of towns: both ledgers balance at every step, a hidden one is on no map, a load
+    /// changes nothing, a damaged section is refused whole.</summary>
+    static void TreasureFuzz(PzaFuzz fz)
+    {
+        var hold = new Profile("UC", "UC");
+        var plain = new Culture("plain", new HashSet<Good>());
+        int count = fz.Int(2, 7);
+        double gap = fz.Range(8000, 60000), hazard = fz.Chance(0.5) ? fz.Range(0, 0.95) : 0;
+        ulong seed = fz.NextU64();
+        var people = Enumerable.Range(0, count).Select(_ => (fz.Int(5, 150), fz.Int(0, 60))).ToArray();
+        SupplyWorld Make()
+        {
+            var w = new SupplyWorld(people.Select((p, i) => new Node($"town:{i}", PlaceKind.Base, hold, plain) { Residents = p.Item1, Soldiers = p.Item2, X = i * gap }))
+                { RngSeed = seed };
+            var roads = new RoadGraph();
+            for (int i = 1; i < count; i++) roads.Add($"town:{i - 1}", $"town:{i}", gap, hazard);
+            w.Roads = roads;
+            foreach (var n in w.Nodes) w.AddStock(n.Id, "iron", 1000);
+            return w;
+        }
+        var world = Make();
+        var t = new TreasureRuns { FirstHours = fz.Range(0, 30), LoadHours = fz.Range(0, 60), RestHours = fz.Range(1, 100) };
+        for (int h = fz.Int(50, 400); h > 0; h--)
+        {
+            if (fz.Chance(0.02)) { var n = fz.Pick(world.Nodes); world.SetBesieged(n.Id, !n.Besieged); }
+            if (fz.Chance(0.05) && t.Reveal(world)) fz.Count("revealed");
+            if (fz.Chance(0.01) && t.State == TreasureState.OnRoad) world.LoseExternal(t.CaravanId);
+            world.Step(1);
+            t.Step(world, mayStart: !fz.Chance(0.1));
+            foreach (var g in Goods.All)
+                if (!fz.Expect(world.LedgerError(g) <= SupplyWorld.LedgerTolerance, $"{Goods.Key(g)}: ledger off by {world.LedgerError(g)}")) return;
+            if (!fz.Expect(world.MoneyLedgerError() <= 1e-6, $"money ledger off by {world.MoneyLedgerError()}")) return;
+            if (!fz.Expect(world.Nodes.All(n => n.Treasury >= 0 && n.Stock.All(x => x >= 0)), "a store went below nothing")) return;
+            bool road = t.State == TreasureState.OnRoad;
+            if (!fz.Expect(road == world.FindCaravan(t.CaravanId) is not null, $"state {t.State}, caravan {t.CaravanId}")) return;
+            if (!fz.Expect(!road || (t.Purse >= t.MinPurse - 1 && t.Purse <= t.MaxPurse), $"purse {t.Purse}")) return;
+            var pins = TradeMapSnapshot.Capture(world, null, null, t.LoadingPin(world, null)).Caravans.Count(p => p.Treasure);
+            if (!fz.Expect(pins == (t.State != TreasureState.None && t.Known ? 1 : 0), $"{pins} rich pins, state {t.State}, known {t.Known}")) return;
+            if (fz.Chance(0.02))
+            {
+                using var ws = new MemoryStream(); world.Write(ws); ws.Position = 0;
+                using var ts = new MemoryStream(); t.Write(ts);
+                byte[] bytes = ts.ToArray();
+                bytes[fz.Int(0, bytes.Length - 1)] ^= (byte)fz.Int(1, 255);
+                var before = t.Summary();
+                var probe = new TreasureRuns();
+                try { probe.Read(new MemoryStream(bytes)); probe.Reapply(Make()); }
+                catch (InvalidDataException) { fz.Count("refused"); if (!fz.Expect(probe.State == TreasureState.None && probe.NextHour < 0, "a refused section changed the run")) return; }
+                var again = Make(); again.Read(ws);
+                foreach (var n in world.Nodes) again.SetBesieged(n.Id, n.Besieged);
+                var t2 = new TreasureRuns { FirstHours = t.FirstHours, LoadHours = t.LoadHours, RestHours = t.RestHours };
+                ts.Position = 0; t2.Read(ts); t2.Reapply(again);
+                if (!fz.Expect(t2.Summary() == before, $"after a load '{t2.Summary()}', was '{before}'")) return;
+                world = again; t = t2;
+                fz.Count("reloaded");
+            }
+            foreach (var e in t.TakeEnded()) fz.Count(e.End switch { TreasureEnd.Arrived => "arrived", TreasureEnd.Lost => "lost", _ => "called_off" });
+        }
+        if (t.Planned > 0) fz.Count("planned");
+        if (t.Departed > 0) fz.Count("departed");
     }
 
     static void MoneyFuzz(PzaFuzz fz)

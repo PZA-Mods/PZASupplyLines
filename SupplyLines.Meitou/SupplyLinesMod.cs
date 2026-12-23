@@ -27,11 +27,13 @@ public sealed class SupplyLinesMod : IMod
         var settings = new SupplySettings();
         context.AddSettings(settings);
         var refugees = new RefugeeStore();
+        var treasure = new TreasureStore();
         var admin = new PzaSwitch();
         context.AddSystem("supply-admin", _ => { admin.Off = false; return admin; }, SystemAnchor.AfterPart(StandardParts.Trade));
-        context.AddSystem(SystemName, b => new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = refugees },
+        context.AddSystem(SystemName, b => new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = refugees, TreasureStore = treasure },
             SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddSystem(RefugeeSaveSystem.Name, _ => new RefugeeSaveSystem(refugees), SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddSystem(TreasureSaveSystem.Name, _ => new TreasureSaveSystem(treasure), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddDebugCommand("Supply Lines: readout (/supply)", _ => MoonscriptLink.Readout(8));
         context.AddDebugCommand("Supply Lines: open / close ledger (Shift+U)", _ => { SupplyLedgerWindow.Toggle(); return "ledger"; });
         context.AddDebugCommand("Supply Lines: teleport selected to nearest live caravan", ctx => TeleportToCaravan(ctx, preferLive: true));

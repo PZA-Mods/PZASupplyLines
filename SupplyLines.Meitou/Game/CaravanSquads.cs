@@ -15,6 +15,12 @@ public interface ICaravanHost
     bool CanGiveBack => false;
     bool GiveBack(int platoonId) => false;
     bool Loaded(int platoonId) => true;
+    /// <summary>0.13.0: orders a loaded squad on (its leader walks to the goal, the rest guard them); <see cref="Send"/> only moves squads off screen.</summary>
+    void March(int platoonId, Vector2 goal) { }
+    /// <summary>0.13.0: a loaded squad guards another's leader.</summary>
+    void Escort(int platoonId, int leadPlatoon) { }
+    /// <summary>0.13.1: takes our orders and hold off a squad: the game's own caravan routine has it from here.</summary>
+    void Release(int platoonId) { }
 }
 
 /// <summary>Ring radii and caps for handing off-screen caravans to real squads (matches Dustlife's 2,500–7,000 ring).</summary>
@@ -28,6 +34,11 @@ public sealed class CaravanSquadConfig
     public int FarSyncs = 4;
     /// <summary>Default vanilla Traders Guild Caravan template (<c>1161-gamedata.base</c>, economy.md).</summary>
     public string DefaultTemplate = "1161-gamedata.base";
+    /// <summary>0.13.0: the rich caravan's hired guards, vanilla "Mercenary wanderers" (a captain, 3 to 5 mercenaries, 1 to 3 heavies).</summary>
+    public string GuardTemplate = "43388-rebirth.mod";
+    public int GuardSquads = 2;
+    /// <summary>Guards further from the caravan than this walk back to it.</summary>
+    public float GuardLeash = 400f;
 }
 
 /// <summary>
@@ -38,6 +49,15 @@ public sealed class CaravanSquadConfig
 public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplates? templates = null)
 {
     public const string TagPrefix = EconomyApi.CaravanTagPrefix;
+    public const string GuardPrefix = "pza.supplyguard:";
+    /// <summary>0.13.0: the rich caravan goes first, over the cap, with its guards.</summary>
+    public TreasureRuns? Treasure { get; init; }
+    readonly Dictionary<int, long> _guards = [];
+    public IReadOnlyDictionary<int, long> Guards => _guards;
+    /// <summary>0.13.1: squads whose goods are delivered while the player was near; taken off once out of sight.</summary>
+    readonly HashSet<int> _done = [];
+    public IReadOnlyCollection<int> Done => _done;
+    readonly Dictionary<int, Vector2> _guardGoal = [];          // the last order given, so a guard isn't told the same thing every second
     public CaravanSquadConfig Cfg { get; } = cfg ?? new CaravanSquadConfig();
     readonly CaravanTemplates _templates = templates ?? CaravanTemplates.Empty;
 
@@ -61,21 +81,37 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
         && long.TryParse(tag.AsSpan(TagPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out long id)
             ? id : -1;
 
+    public static long GuardedBy(string? tag) =>
+        tag != null && tag.StartsWith(GuardPrefix, StringComparison.Ordinal)
+        && long.TryParse(tag.AsSpan(GuardPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : -1;
+
     public void Sync(SupplyWorld world, ICaravanHost host, IReadOnlyList<Vector2> players)
     {
         if (!_relinked) Relink(world, host);
         Follow(world, host, players);
+        foreach (int id in _done.ToList())
+            if (host.Look(id) is not { Dead: false, Size: > 0 } || (!host.Loaded(id) && host.GiveBack(id))) _done.Remove(id);
         HandOver(world, host, players);
+        Steer(world, host);
     }
 
     void Relink(SupplyWorld world, ICaravanHost host)
     {
         _relinked = true;
         _platoonOf.Clear();
+        _guards.Clear();
+        _done.Clear();
+        _guardGoal.Clear();                                       // a sync repeats every order once
         foreach (var (platoonId, tag) in host.Tagged())
         {
+            if (GuardedBy(tag) is >= 0 and var guarded) { _guards[platoonId] = guarded; continue; }
             long cid = CaravanOf(tag);
-            if (cid < 0 || world.FindCaravan(cid) is not { } c) continue;
+            if (cid < 0) continue;
+            if (world.FindCaravan(cid) is not { } c)
+            {
+                if (host.CanGiveBack) { _done.Add(platoonId); host.Release(platoonId); }      // delivered before the save
+                continue;
+            }
             c.External = true;
             _platoonOf[cid] = platoonId;
             if (world.Find(c.To) is { } dest)
@@ -106,9 +142,10 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             if (dest != null)
             {
                 var goal = new Vector2((float)dest.X, (float)dest.Z);
-                if (Vector2.Distance(pos, goal) <= Cfg.GoalRadius && (!host.Loaded(platoonId) || !host.CanGiveBack))
+                // the rich caravan's cats are in its bags, so it counts as safe only out of the player's sight
+                if (Vector2.Distance(pos, goal) <= Cfg.GoalRadius && (!c.Treasure || !host.Loaded(platoonId) || !host.CanGiveBack))
                 {
-                    if (host.CanGiveBack) host.GiveBack(platoonId);
+                    if (host.CanGiveBack && (host.Loaded(platoonId) || !host.GiveBack(platoonId))) { host.Release(platoonId); _done.Add(platoonId); }
                     world.ArriveExternal(cid);
                     _platoonOf.Remove(cid);
                     _farCount.Remove(cid);
@@ -138,30 +175,78 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
 
     void HandOver(SupplyWorld world, ICaravanHost host, IReadOnlyList<Vector2> players)
     {
-        if (players.Count == 0 || _platoonOf.Count >= Cfg.MaxSquads) return;
+        if (players.Count == 0) return;
+        if (Treasure is { State: TreasureState.OnRoad } run && world.FindCaravan(run.CaravanId) is { External: false } rich && TryHandOver(world, host, players, rich))
+        {
+            run.Packed = false;                                       // a new squad: its bags are empty
+            var (gx, gz) = world.CaravanPosition(rich);
+            var at = new Vector2((float)gx, (float)gz);
+            var to = world.Find(rich.To) is { } d ? new Vector2((float)d.X, (float)d.Z) : at;
+            for (int i = 0; i < Cfg.GuardSquads; i++)
+            {
+                int id = host.Spawn(rich.Faction, _templates.PickGuard(rich.Faction, rich.Id + i, Cfg.GuardTemplate), rich.From, at, to,
+                    GuardPrefix + rich.Id.ToString(CultureInfo.InvariantCulture));
+                if (id >= 0) _guards[id] = rich.Id;
+            }
+            return;
+        }
+        if (_platoonOf.Count + _done.Count >= Cfg.MaxSquads) return;
 
         foreach (var c in world.Caravans)
         {
-            if (_platoonOf.Count >= Cfg.MaxSquads) break;
-            if (c.External || _platoonOf.ContainsKey(c.Id)) continue;
-            var dest = world.Find(c.To);
-            if (dest == null) continue;
+            if (_platoonOf.Count + _done.Count >= Cfg.MaxSquads) break;
+            if (c.External || c.Treasure || _platoonOf.ContainsKey(c.Id)) continue;
+            if (TryHandOver(world, host, players, c)) break; // at most one spawn per sync
+        }
+    }
 
-            var (cx, cz) = world.CaravanPosition(c);
-            var pos = new Vector2((float)cx, (float)cz);
-            float dist = NearestDist(pos, players);
-            if (dist < Cfg.MinRadius || dist > Cfg.HandOverRadius) continue;
+    bool TryHandOver(SupplyWorld world, ICaravanHost host, IReadOnlyList<Vector2> players, Caravan c)
+    {
+        if (world.Find(c.To) is not { } dest) return false;
+        var (cx, cz) = world.CaravanPosition(c);
+        var pos = new Vector2((float)cx, (float)cz);
+        float dist = NearestDist(pos, players);
+        if (dist < Cfg.MinRadius || dist > Cfg.HandOverRadius) return false;
 
-            var goal = new Vector2((float)dest.X, (float)dest.Z);
-            string templateId = _templates.Pick(c.Faction, c.Smuggler, c.Id, Cfg.DefaultTemplate);
-            int platoonId = host.Spawn(c.Faction, templateId, c.From, pos, goal, TagOf(c.Id));
-            if (platoonId >= 0)
+        var goal = new Vector2((float)dest.X, (float)dest.Z);
+        string templateId = _templates.Pick(c.Faction, c.Smuggler, c.Id, Cfg.DefaultTemplate);
+        int platoonId = host.Spawn(c.Faction, templateId, c.From, pos, goal, TagOf(c.Id));
+        if (platoonId < 0) return false;
+        c.External = true;
+        _platoonOf[c.Id] = platoonId;
+        HandedOver++;
+        return true;
+    }
+
+    /// <summary>Also called every second or two between syncs: an hour is far too long to walk without an order. Every live caravan is walked
+    /// to its town (0.13.1; the rich one since 0.13.0): on its own a loaded squad follows the game's routine and may never get there. Guards keep to their caravan while it is a live squad; without it they are taken off once out of sight, or walk on.</summary>
+    public void Steer(SupplyWorld world, ICaravanHost host)
+    {
+        foreach (var (id, platoon) in _platoonOf)
+        {
+            if (world.FindCaravan(id) is not { } van || world.Find(van.To) is not { } town || host.Look(platoon) is not { Dead: false, Size: > 0 } st) continue;
+            var end = new Vector2((float)town.X, (float)town.Z);
+            if (Vector2.Distance(st.Pos, end) > Cfg.GoalRadius / 2) host.March(platoon, end);
+        }
+        foreach (var (guard, cid) in _guards.ToList())
+        {
+            if (host.Look(guard) is not { Dead: false, Size: > 0 } g) { _guards.Remove(guard); continue; }
+            if (_platoonOf.TryGetValue(cid, out int pid) && host.Look(pid) is { Dead: false, Size: > 0 } c)
             {
-                c.External = true;
-                _platoonOf[c.Id] = platoonId;
-                HandedOver++;
-                break; // at most one spawn per sync
+                host.Escort(guard, pid);
+                if (world.FindCaravan(cid) is not { } live || world.Find(live.To) is not { } dest) continue;
+                var goal = new Vector2((float)dest.X, (float)dest.Z);
+                if (Vector2.Distance(g.Pos, c.Pos) > Cfg.GuardLeash)
+                {
+                    var way = goal - c.Pos;                                       // a little ahead, or they would trail behind for ever
+                    goal = c.Pos + way * Math.Min(1, Cfg.GuardLeash / 2 / Math.Max(1, way.Length()));
+                }
+                if (_guardGoal.TryGetValue(guard, out var last) && Vector2.Distance(last, goal) < Cfg.GuardLeash / 2) continue;
+                _guardGoal[guard] = goal;
+                host.Send(guard, goal);
+                continue;
             }
+            if (!host.CanGiveBack || (!host.Loaded(guard) && host.GiveBack(guard))) _guards.Remove(guard);
         }
     }
 

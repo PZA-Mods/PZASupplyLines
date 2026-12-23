@@ -22,7 +22,7 @@ import slowmo_run as h  # noqa: E402
 h.OUT = REPO / "tests" / "out" / "headless"
 h.STATE = h.OUT / "current.json"
 h.HOLDER = "pza-supplylines-proof"
-BUILD = REPO / "SupplyLines.Meitou" / "bin" / "Release" / "net11.0"
+STAGED = REPO / "mod" / "out" / "PZASupplyLines"
 DUSTLIFE_REPO = REPO.parent / "DustlifeMeitou"                       # Dustlife for Meitou, next to this repo
 DUSTLIFE_BUILD = DUSTLIFE_REPO / "Dustlife" / "bin" / "Release" / "net11.0"
 
@@ -65,13 +65,9 @@ def mirror(with_dustlife: bool = False):
         old.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(sl), str(old))
     sl.mkdir()
-    for f in ("PZA.SupplyLines.Core.dll", "SupplyLines.Meitou.dll", "meitou.json"):
-        shutil.copy2(BUILD / f, sl / f)
-    shutil.copy2(REPO / "LICENSE", sl / "LICENSE")
-    (sl / "PZASupplyLines.mod").write_bytes(empty_mod_bytes(
-        "PZA",
-        "PZA's Supply Lines for Meitou (code mod pza.supplylines): goods, upkeep, caravans and prices. Holds no records. GPLv3.",
-    ))
+    # the staged folder as it ships (mod/build.ps1 writes it, the data mod with the stolen route included)
+    for f in sorted(STAGED.iterdir()):
+        shutil.copy2(f, sl / f.name)
     listed = ["PZASupplyLines.mod"]
     if with_dustlife:
         dl = mods / "Dustlife"

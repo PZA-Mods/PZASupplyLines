@@ -48,6 +48,24 @@ public static class SupplySave
         }
     }
 
+    /// <summary>0.13.0: applies the rich caravan's section (<see cref="TreasureSaveSystem"/>); a refused one logs one line and starts with none.</summary>
+    public static bool TryLoadTreasure(TreasureRuns runs, byte[]? bytes, Action<string>? log)
+    {
+        runs.Reset();
+        if (bytes == null || bytes.Length == 0) return false;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            runs.Read(ms);
+            return true;
+        }
+        catch (InvalidDataException e)
+        {
+            log?.Invoke($"saved rich caravan could not be read ({e.Message}): starting with none");
+            return false;
+        }
+    }
+
     /// <summary>
     /// Applies <paramref name="pendingBytes"/> to <paramref name="world"/>. Returns true on a clean load; on any refusal
     /// (<see cref="InvalidDataException"/> or oversized capture), logs one line, reseeds to day one, and returns false.

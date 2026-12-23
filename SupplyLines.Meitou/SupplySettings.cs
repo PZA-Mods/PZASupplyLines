@@ -20,6 +20,9 @@ public sealed class SupplySettings
     [Setting("Smuggling & gate busts", Hint = "Swamp towns dispatch contraband smugglers to illegal high-markup cities, with garrison gate busts.")]
     public bool Smuggling { get; set; } = true;
 
+    [Setting("Rich caravans & stolen routes", Hint = "Every two or three weeks a rich town sends out its cats and goods under heavy guard. The Shinobi Thieves sell its route to members of their guild (or steal it from their shop); carry it and the caravan shows on your World Map until it arrives. Off: no new ones set out.")]
+    public bool RichCaravans { get; set; } = true;
+
     [Setting("Organic ruin rebuilding", Hint = "Faction-held ruins consume delivered Materials to repair ruined buildings in place without FCS.")]
     public bool RuinRebuilding { get; set; } = true;
 

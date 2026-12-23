@@ -1,5 +1,14 @@
 # PZA's Supply Lines (for Meitou)
 
+> **Version 0.13.1 (2026-12-23): live caravans walk to their town.** Near the player an ordinary caravan or smuggler squad used to follow the game's own caravan routine and could stall in a town. It now gets the same walking orders as the rich caravan. When it arrives, its goods count at once, even while you watch; the squad then goes back to the game's routine and is taken off once out of sight.
+>
+> **Version 0.13.0 (2026-12-22, first released as part of 0.13.1): rich caravans and stolen routes** (Lambda!'s idea).
+> - Every two to three weeks one rich town loads a caravan for three days, then sends it down a long road with 4,000 to 20,000 of its own cats and some cargo. While it loads, the Shinobi Thieves' shops hold a **Stolen Caravan Route**. They only trade with members of their guild; anyone else can steal it. Carrying it marks the caravan on the World Map (bright yellow, "Rich caravan") and uses the paper up.
+> - Near you it is a real caravan with two hired mercenary squads that walk with it and defend it. The cats and goods are in their bags. Robbed, the money is lost to both towns; safe, it goes to the other town.
+> - Once loaded, the rich caravan and its guards walk by character orders (`World.GiveOrder`): the engine's `SendPlatoon` only moves squads off screen.
+> - `PZASupplyLines.mod` now holds one record, the route (MAP_ITEM), written by `mod/build.ps1`. Own save section `supply_treasure`; an older Supply Lines ignores it.
+> - Modders: `<SupplyLines:Guard>` in a `SquadTemplate` name makes it that faction's guard squad for the rich caravan. Setting "Rich caravans & stolen routes".
+>
 > **Version 0.12.1 (2026-12-22): works cleanly beside Trade Routes Intensified (Workshop 1658170081).** An item is contraband only when one culture both bans it and pays extra for it. Before, a ban in one place and a markup in another was enough, so with that mod AI Cores were sorted as contraband. Its other price changes stack with the shortage prices.
 >
 > **Version 0.12.0 (2026-12-21): Cats & Banking link, `<SupplyLines>` FCS caravan hooks, F10 caravan teleport.** Checked on Meitou `0.23.0`-`0.44.0`.
@@ -69,6 +78,7 @@ Type `supply` in the game's console (Meitou 0.25.0 or later).
 | `supply reload` | admin | says there is nothing to re-read (settings are live) |
 | `supply ledger [place]` | admin | the ledger's summary, or one place's shortages, prices and treasury |
 | `supply stock <place>` | admin | a place's stores, good by good |
+| `supply treasure [now\|go\|give]` | admin | the rich caravan's state; `now` plans one, `go` sends it off, `give` puts its route in your bag |
 
 **Who is an admin.** Single player, or the server's own console. In a multiplayer game (Meitou 0.27.1 nightlies), a player whose identity
 is a line of `multiplayer/pza-admins.txt` in the server's data folder (`%LOCALAPPDATA%\Meitou` on Windows); the server's `players` list

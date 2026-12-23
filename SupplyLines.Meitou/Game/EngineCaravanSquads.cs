@@ -2,6 +2,7 @@
 // Resolves SpawnPlatoon and DespawnPlatoon by parameter shape (matching Dustlife's EngineSquads) so one build runs on Meitou 0.21.0+.
 using System.Numerics;
 using System.Reflection;
+using Meitou.Data.Gameplay.Ai;
 using Meitou.Data.Fcs;
 using Meitou.Data.Gameplay;
 using Meitou.Simulation;
@@ -41,6 +42,71 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
         catch (Exception) { return false; }
     }
 
+    /// <summary>The living, free members of a loaded squad, its leader first.</summary>
+    List<int> Standing(int platoonId)
+    {
+        var slots = new List<int>();
+        if (world.Platoons.Find(platoonId) is not { SquadId: >= 0 } p || world.Squads.Find(p.SquadId) is not { } squad) return slots;
+        void Add(CharacterId id)
+        {
+            if (world.Characters.TryResolveNext(id, out int s) && !slots.Contains(s) && world.Characters.Cold(s) is { IsPlayer: false, IsImprisoned: false } c
+                && c.CarriedBy.IsNone && c.Medical is not { Dead: true }) slots.Add(s);
+        }
+        Add(squad.Leader);
+        foreach (var m in squad.Members) Add(m);
+        return slots;
+    }
+
+    /// <summary>Who walks in front: the leader, or while they are down the next one who stands.</summary>
+    int LeadOf(List<int> slots)
+    {
+        foreach (int s in slots)
+            if (world.Characters.Cold(s)!.Medical is not { Incapacitated: true } && !SquadRegistry.IsAnimal(world.Characters.Cold(s)!)) return s;
+        return -1;
+    }
+
+    public void March(int platoonId, Vector2 goal)
+    {
+        var slots = Standing(platoonId);
+        int lead = LeadOf(slots);
+        if (lead < 0) return;
+        var cold = world.Characters.Cold(lead)!;
+        bool walking = cold.OrderQueue.Front?.Row == TaskType.MoveCusOrdered;
+        if (cold.InCombat) { if (walking) cold.OrderQueue.Clear(); }                       // attacked: fight, walk on afterwards
+        else if (!walking)
+            world.GiveOrder(world.Characters.IdOf(lead), TaskType.MoveCusOrdered, point: new Vector3(goal.X, world.Characters.Next[lead].Position.Y, goal.Y));
+        Guard(slots, lead);
+    }
+
+    public void Escort(int platoonId, int leadPlatoon)
+    {
+        int lead = LeadOf(Standing(leadPlatoon));
+        if (lead >= 0) Guard(Standing(platoonId), lead);
+    }
+
+    public void Release(int platoonId)
+    {
+        foreach (int s in Standing(platoonId))
+        {
+            var q = world.Characters.Cold(s)!.OrderQueue;
+            if (q.Front?.Row is TaskType.MoveCusOrdered or TaskType.Bodyguard or TaskType.StayCloseToTarget) q.Clear();
+        }
+        PopulationSystem.HoldPlatoon(world, platoonId, false);
+    }
+
+    void Guard(List<int> slots, int lead)
+    {
+        var who = world.Characters.IdOf(lead);
+        foreach (int s in slots)
+        {
+            if (s == lead || world.Characters.Cold(s)!.Medical is { Incapacitated: true }) continue;
+            var c = world.Characters.Cold(s)!;
+            var row = SquadRegistry.IsAnimal(c) ? TaskType.StayCloseToTarget : TaskType.Bodyguard;
+            if (c.InCombat || (c.OrderQueue.Front is { } f && f.Row == row && f.Target == who)) continue;
+            world.GiveOrder(world.Characters.IdOf(s), row, who);
+        }
+    }
+
     public bool Loaded(int platoonId) => world.Platoons.Find(platoonId) is not { State: PlatoonState.Unloaded };
 
     public int Spawn(string factionId, string templateId, string homeNodeId, Vector2 at, Vector2 goal, string tag)
@@ -75,7 +141,8 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
 
     public IEnumerable<(int PlatoonId, string Tag)> Tagged() =>
         world.Platoons.All
-            .Where(p => p.ModTag.StartsWith(CaravanSquads.TagPrefix, StringComparison.Ordinal))
+            .Where(p => p.ModTag.StartsWith(CaravanSquads.TagPrefix, StringComparison.Ordinal)
+                || p.ModTag.StartsWith(CaravanSquads.GuardPrefix, StringComparison.Ordinal))
             .Select(p => (p.Id, p.ModTag));
 
     public static void FillPlayerPositions(World world, PopulationData data, List<Vector2> into)

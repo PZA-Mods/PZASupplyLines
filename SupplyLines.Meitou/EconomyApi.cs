@@ -264,6 +264,7 @@ public static class EconomyApi
             var list = new List<IReadOnlyDictionary<string, object>>(w.Caravans.Count);
             foreach (var c in w.Caravans)
             {
+                if (c.Hidden) continue;                                        // the rich caravan, until the player has its route
                 var (x, z) = w.CaravanPosition(c);
                 list.Add(new Dictionary<string, object>
                 {

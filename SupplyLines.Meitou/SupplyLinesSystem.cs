@@ -78,6 +78,13 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             if (_world == null) return;
         }
 
+        WatchTreasure(world);
+        if (settings.RealSquads && _caravanHost != null && _caravanSquads is { } live
+            && (live.ActiveSquads.Count > 0 || live.Guards.Count > 0) && world.Tick >= _nextSteerTick)
+        {
+            _nextSteerTick = world.Tick + CarriedTicks;
+            live.Steer(_world, _caravanHost);
+        }
         double hours = world.GameHours;
         if (!double.IsFinite(hours) || hours < _lastHour + 1.0)
         {
@@ -112,6 +119,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         EngineCaravanSquads.FillPlayerPositions(world, data, _playerPos);
         if (settings.RealSquads && _caravanSquads != null && _caravanHost != null)
             _caravanSquads.Sync(_world, _caravanHost, _playerPos);
+        HourTreasure(world);
 
         if (settings.RuinRebuilding && _ruinHost != null)
             _rebuilder.Step(_world, _ruinHost);
@@ -171,7 +179,8 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         EconomyApi.PublishMap(TradeMapSnapshot.Capture(
             _world,
             _names,
-            squads != null && host != null ? id => squads.LivePosition(id, host) : null));
+            squads != null && host != null ? id => squads.LivePosition(id, host) : null,
+            Treasure.LoadingPin(_world, _names)));
     }
 
     /// <summary>0.10.2: a town that has eaten poorly lately holds its own people at a hungry level (EngineHungryTownsfolk).</summary>
@@ -271,6 +280,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _shelves.Reset();
             var shelfCat = _catalog;
             _shelfHost = shelfCat == null ? null : new EngineFoodShelves(world, _siteNodeIds, id => shelfCat.Classify(id), _playerPos);
+            StartTreasure(world, loaded);
             _playerBaseHost = new EnginePlayerBases(world);
             _playerBaseSync.Reset();
             _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);
@@ -298,9 +308,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 for (int i = 0; i < _siteNodeIds.Length; i++)
                     if (_siteNodeIds[i].Length > 0) siteByNode.TryAdd(_siteNodeIds[i], i);
                 var templates = EngineCaravanSquads.ScanTemplates(data);
-                if (templates.CaravanCount > 0 || templates.SmugglerCount > 0)
-                    log($"custom caravan templates: {templates.CaravanCount} caravan, {templates.SmugglerCount} smuggler ({CaravanTemplates.CaravanTag} FCS tag)");
-                _caravanSquads = new CaravanSquads(templates: templates);
+                if (templates.CaravanCount > 0 || templates.SmugglerCount > 0 || templates.GuardCount > 0)
+                    log($"custom caravan templates: {templates.CaravanCount} caravan, {templates.SmugglerCount} smuggler, {templates.GuardCount} guard ({CaravanTemplates.CaravanTag} FCS tag)");
+                _caravanSquads = new CaravanSquads(templates: templates) { Treasure = Treasure };
                 _caravanHost = new EngineCaravanSquads(world, data, population, siteByNode);
             }
             _lastNewsSeq = _world.Events.Count > 0 ? _world.Events[^1].Seq : 0;

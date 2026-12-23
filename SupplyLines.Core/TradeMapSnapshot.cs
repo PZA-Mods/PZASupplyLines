@@ -35,7 +35,9 @@ public readonly record struct TradeCaravanPin(
     string GoodKey,
     double Amount,
     bool Smuggler,
-    bool External);
+    bool External,
+    bool Treasure = false,
+    float LeavesIn = 0);
 
 /// <summary>
 /// Immutable snapshot of all road edges and active caravans for lock-free World Map rendering.
@@ -52,13 +54,16 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
     public static TradeMapSnapshot Capture(
         SupplyWorld world,
         IReadOnlyDictionary<string, string>? names = null,
-        Func<long, (double X, double Z)?>? livePosition = null)
+        Func<long, (double X, double Z)?>? livePosition = null,
+        TradeCaravanPin? loading = null)
     {
         var activeByEdge = new Dictionary<(string A, string B), (int Count, bool Smuggler)>(StringPairComparer.Instance);
         var caravans = new List<TradeCaravanPin>(world.Caravans.Count);
 
+        if (loading is { } wait) caravans.Add(wait);
         foreach (var c in world.Caravans)
         {
+            if (c.Hidden) continue;                                            // 0.13.0: the rich caravan, until its route is known
             if (c.Path is { Length: >= 2 })
             {
                 int startHop = Math.Clamp(c.Hop, 0, c.Path.Length - 2);
@@ -86,7 +91,8 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
                 Goods.Key(c.Good),
                 c.Amount,
                 c.Smuggler,
-                c.External));
+                c.External,
+                c.Treasure));
         }
 
         var roadEdges = world.Roads?.Edges;
@@ -132,6 +138,13 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
     /// <summary>Formats a Meitou map marker tooltip (tab-separated label/value rows).</summary>
     public static string CaravanTooltip(in TradeCaravanPin pin)
     {
+        if (pin.Treasure)
+        {
+            string when = pin.LeavesIn > 0
+                ? string.Create(CultureInfo.InvariantCulture, $"Loading, leaves in {Math.Ceiling(pin.LeavesIn):F0} hours")
+                : pin.External ? "On the road (live squad)" : "On the road";
+            return $"Type\tRich caravan (stolen route)\nRoute\t{pin.FromName} -> {pin.ToName}\nCargo\tcats and {FriendlyGood(pin.GoodKey)}\nGuards\theavy\nNow\t{when}";
+        }
         string kind = (pin.Smuggler, pin.External) switch
         {
             (true, true) => "Smuggler (live squad)",
@@ -151,7 +164,7 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
         return dot >= 0 && dot + 1 < goodKey.Length ? goodKey[(dot + 1)..] : goodKey;
     }
 
-    const byte WireVersion = 1;
+    const byte WireVersion = 2;                                                // 2: the rich caravan (0.13.0)
     const int MaxWireEdges = 4096;
     const int MaxWireCaravans = 512;
     const int MaxWireString = 256;
@@ -189,8 +202,9 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
             WriteShort(w, c.ToName);
             WriteShort(w, c.GoodKey);
             w.Write((float)Math.Clamp(double.IsFinite(c.Amount) ? c.Amount : 0, 0, 1e9));
-            byte flags = (byte)((c.Smuggler ? 1 : 0) | (c.External ? 2 : 0));
+            byte flags = (byte)((c.Smuggler ? 1 : 0) | (c.External ? 2 : 0) | (c.Treasure ? 4 : 0));
             w.Write(flags);
+            if (c.Treasure) w.Write(float.IsFinite(c.LeavesIn) ? c.LeavesIn : 0f);
         }
     }
 
@@ -224,7 +238,8 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
             string from = ReadShort(r), to = ReadShort(r), good = ReadShort(r);
             float amount = r.ReadSingle();
             byte flags = r.ReadByte();
-            caravans[i] = new TradeCaravanPin(id, x, z, from, to, good, amount, (flags & 1) != 0, (flags & 2) != 0);
+            bool treasure = (flags & 4) != 0;
+            caravans[i] = new TradeCaravanPin(id, x, z, from, to, good, amount, (flags & 1) != 0, (flags & 2) != 0, treasure, treasure ? r.ReadSingle() : 0);
         }
 
         return new TradeMapSnapshot(hours, edges, caravans);

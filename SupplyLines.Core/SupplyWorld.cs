@@ -23,6 +23,8 @@ public sealed class SupplyWorld
     public ulong RngSeed { get; set; } = 0x505A_4153_5550_4C59UL;
     public double Hours { get; private set; }
     public Func<string, string, bool>? IsHostile { get; set; }
+    /// <summary>0.13.0: told when a caravan leaves the roads, its cargo settled: true = it arrived (or got home), false = robbed or seized.</summary>
+    public Action<SupplyWorld, Caravan, bool>? CaravanEnded { get; set; }
 
     readonly List<Node> _nodes;
     readonly Dictionary<string, Node> _byId = new(StringComparer.Ordinal);
@@ -761,7 +763,7 @@ public sealed class SupplyWorld
             var c = _caravans[i];
             DeliverCargo(Find(c.To), c.Good, c.Amount);
             Emit("caravan_arrived", c.From, c.To, c.Faction, c.Good, c.Amount);
-            _caravans.RemoveAt(i);
+            RemoveCaravan(i, true);
             return true;
         }
         return false;
@@ -776,7 +778,7 @@ public sealed class SupplyWorld
             var c = _caravans[i];
             Lost[(int)c.Good] += c.Amount;
             Emit("caravan_raided", c.CurrentFrom, c.CurrentTo, c.Faction, c.Good, c.Amount);
-            _caravans.RemoveAt(i);
+            RemoveCaravan(i, false);
             return true;
         }
         return false;
@@ -795,7 +797,7 @@ public sealed class SupplyWorld
             if (c.Path.Length < 2 || c.Hop < 0 || c.Hop >= c.Path.Length - 1)
             {
                 DeliverCargo(Find(c.To), c.Good, c.Amount);
-                _caravans.RemoveAt(idx);
+                RemoveCaravan(idx, true);
                 continue;
             }
 
@@ -819,7 +821,7 @@ public sealed class SupplyWorld
                         var raiderNode = FindNearestRaiderNode(u, v, c.Faction);
                         DeliverCargo(raiderNode, c.Good, c.Amount);
                         Emit("caravan_raided", u, v, c.Faction, c.Good, c.Amount);
-                        _caravans.RemoveAt(idx);
+                        RemoveCaravan(idx, false);
                         finished = true;
                         break;
                     }
@@ -849,7 +851,7 @@ public sealed class SupplyWorld
                             {
                                 Lost[(int)c.Good] += c.Amount;
                                 Emit("contraband_seized", dest.Id, c.From, c.Faction, c.Good, c.Amount);
-                                _caravans.RemoveAt(idx);
+                                RemoveCaravan(idx, false);
                                 finished = true;
                                 break;
                             }
@@ -857,7 +859,7 @@ public sealed class SupplyWorld
                         DeliverCargo(dest, c.Good, c.Amount);
                         if (!c.Smuggler && !c.Returning) SettleCaravanPayment(Find(c.From), dest, c.Good, c.Amount);
                         Emit("caravan_arrived", c.From, c.To, c.Faction, c.Good, c.Amount);
-                        _caravans.RemoveAt(idx);
+                        RemoveCaravan(idx, true);
                         finished = true;
                         break;
                     }
@@ -878,6 +880,28 @@ public sealed class SupplyWorld
                 }
             }
         }
+    }
+
+    void RemoveCaravan(int index, bool arrived)
+    {
+        var c = _caravans[index];
+        _caravans.RemoveAt(index);
+        CaravanEnded?.Invoke(this, c, arrived);
+    }
+
+    /// <summary>0.13.0: sends the rich caravan off (<see cref="TreasureRuns"/>): its goods leave <paramref name="from"/>'s stores into transit.
+    /// Its id, or -1 (nothing changed) for an amount or a path that can't be.</summary>
+    internal long DispatchTreasure(Node from, Node to, Good good, double amount, double escort, string[] path)
+    {
+        int g = (int)good;
+        if (!(amount > 0) || !(from.Stock[g] >= amount) || path.Length < 2) return -1;
+        from.Stock[g] -= amount;
+        var c = new Caravan
+        {
+            Id = _nextCaravanId++, Faction = from.Holder.Faction, From = from.Id, To = to.Id, Good = good, Amount = amount, Escort = escort, Path = path,
+        };
+        _caravans.Add(c);
+        return c.Id;
     }
 
     Node? FindNearestRaiderNode(string uId, string vId, string caravanFaction)
@@ -1083,14 +1107,14 @@ public sealed class SupplyWorld
         }
     }
 
-    bool CanPass(string nodeId, string faction)
+    internal bool CanPass(string nodeId, string faction)
     {
         var n = Find(nodeId);
         if (n == null || n.Besieged) return false;
         return !Hostile(faction, n.Holder.Faction);
     }
 
-    static double HashUnit(ulong seed, ulong a, ulong b, ulong c)
+    internal static double HashUnit(ulong seed, ulong a, ulong b, ulong c)
     {
         ulong h = seed ^ (a * 0x9E3779B97F4A7C15UL) ^ (b * 0xBF58476D1CE4E5B9UL) ^ (c * 0x94D049BB133111EBUL);
         h ^= h >> 30; h *= 0xBF58476D1CE4E5B9UL;

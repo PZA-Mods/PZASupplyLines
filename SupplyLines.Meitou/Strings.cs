@@ -15,13 +15,14 @@ public static class Strings
     /// <summary>A joined game whose server sends no ledger (a Meitou without networked mod data).</summary>
     public static string LedgerOnServer => "runs on the server; the ledger shows in single player for now";
 
-    public static string AdminUsage => "supply help|status|ledger [place]|stock <place>|on|off|reset [--yes]|reload";
+    public static string AdminUsage => "supply help|status|ledger [place]|stock <place>|on|off|treasure [now|go]|reset [--yes]|reload";
 
     public static string AdminHelp => """
         Supply Lines admin commands (help and status: anyone; the rest: single player, the server, or a player on the server's pza-admins.txt)
           supply status            version, on or off, places, caravans, sieges and shortages
           supply ledger [place]    the ledger's summary, or one place's shortages, prices and treasury
           supply stock <place>     a place's stores, good by good
+          supply treasure [now|go]    the rich caravan and its stolen route; now: plan one, go: send it off
           supply on | off          run or stop Supply Lines in this world (saved with the world)
           supply reset [--yes]     start every place again from day one (without --yes: says what it would clear)
           supply reload            nothing to re-read: the settings are live and it reads no data files of its own
@@ -67,6 +68,21 @@ public static class Strings
         "bank_deposit" => $"Large bank deposit at {placeName} ({amount:N0} cats)",
         "bank_loan" => $"Bank loan issued at {placeName} ({amount:N0} cats)",
         _ => $"Supply update at {placeName}: {key}",
+    };
+
+    public static string RouteFound(string from, string to, double leavesIn) => leavesIn > 0
+        ? $"Stolen route: a rich caravan leaves {from} for {to} in {Math.Ceiling(leavesIn):F0} hours, heavily guarded. It is marked on your World Map."
+        : $"Stolen route: a rich caravan is on the road from {from} to {to}, heavily guarded. It is marked on your World Map.";
+
+    public static string RouteKnown => "This route is already marked on your World Map.";
+
+    public static string RouteStale => "This stolen route is out of date: the caravan is gone.";
+
+    public static string RichCaravanEnded(TreasureEnd end, string from, string to) => end switch
+    {
+        TreasureEnd.Arrived => $"The rich caravan from {from} has reached safety.",
+        TreasureEnd.Lost => $"The rich caravan from {from} to {to} was robbed and will never arrive.",
+        _ => $"{from} has called off its rich caravan to {to}.",
     };
 
     public static string Nobody => "nobody";

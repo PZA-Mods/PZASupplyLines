@@ -32,6 +32,7 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
     static readonly Vector4 LiveSquadColour = new(0.40f, 0.95f, 0.85f, 0.98f);
     static readonly Vector4 SmugglerColour = new(0.76f, 0.38f, 0.88f, 0.80f);
     static readonly Vector4 LiveSmugglerColour = new(1.00f, 0.48f, 0.92f, 0.98f);
+    static readonly Vector4 TreasureColour = new(1.00f, 0.93f, 0.20f, 1.00f);
 
     public string Id => "pza.supplylines.map";
 
@@ -51,14 +52,14 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
         {
             var c = snap.Caravans[i];
             if (!float.IsFinite(c.X) || !float.IsFinite(c.Z)) continue;
-            var colour = (c.Smuggler, c.External) switch
+            var colour = c.Treasure ? TreasureColour : (c.Smuggler, c.External) switch
             {
                 (true, true) => LiveSmugglerColour,
                 (true, false) => SmugglerColour,
                 (false, true) => LiveSquadColour,
                 (false, false) => CaravanColour,
             };
-            string label = c.Smuggler ? "Smuggler" : "Caravan";
+            string label = c.Treasure ? "Rich caravan" : c.Smuggler ? "Smuggler" : "Caravan";
             list.Add(new UiMapMarker(
                 new Vector2(c.X, c.Z),
                 "Movement",
@@ -66,7 +67,7 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
                 Label: label,
                 Tooltip: TradeMapSnapshot.CaravanTooltip(c),
                 FromLevel: 0,
-                Scale: 0.65f));
+                Scale: c.Treasure ? 1.0f : 0.65f));
         }
         return list;
     }
