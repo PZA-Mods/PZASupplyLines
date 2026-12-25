@@ -36,7 +36,8 @@ public sealed partial class SupplyLinesSystem
         return _world is not { } w
             ? $"{on}; no world yet"
             : $"{on}; {w.Nodes.Count} places, {w.Caravans.Count} caravans ({w.Caravans.Count(c => c.Smuggler)} smugglers), {w.Nodes.Count(n => n.Besieged)} besieged, " +
-              $"{w.Nodes.Count(n => w.Shortage(n, "food") > 0.02)} short of food" + (_caravanSquads is { } live ? "; " + live.Summary() : "");
+              $"{w.Nodes.Count(n => w.Shortage(n, "food") > 0.02)} short of food" + (_caravanSquads is { } live ? "; " + live.Summary() : "")
+              + (_fiefdom.Bound ? "; " + _fiefdom.Summary() : "");
     }
 
     internal string Admin(string[] words)

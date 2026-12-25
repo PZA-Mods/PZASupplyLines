@@ -7,6 +7,11 @@ public static class Strings
     public static string Loaded(string version) =>
         $"v{version} - PZA's Supply Lines for Meitou, by PZA: goods, upkeep and shortages off screen";
 
+    /// <summary>The ledger's row on Settings > Controls (Meitou adds the mod's name; 48 characters at most).</summary>
+    public static string LedgerKeyLabel => "Supply Ledger";
+    public static string LedgerKeyReady => "ledger key: Shift+U unless you changed it (Settings > Controls)";
+    public static string LedgerKeyRefused(string why) => $"ledger key: off, Meitou refused it ({why}); F10 > Mods still opens the ledger";
+
     public static string WorldStarted(int places, int roads, int cultures, int items, bool fromSave) =>
         fromSave
             ? $"world ready from save: {places} places, {roads} roads, {cultures} cultures, {items} sorted items"

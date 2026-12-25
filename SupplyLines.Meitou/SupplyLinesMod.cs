@@ -12,8 +12,11 @@ using PZA.SupplyLines.Meitou.Ui;
 namespace PZA.SupplyLines.Meitou;
 
 /// <summary>The mod's entry, named by "entry" in meitou.json.</summary>
-public sealed class SupplyLinesMod : IMod
+public sealed class SupplyLinesMod : IMod, IModDataPhase
 {
+    /// <summary>0.13.5: the caravan squad that takes its town's faction.</summary>
+    public void EditData(ModDataContext context) => CaravanRecord.Add(context);
+
     public const string Id = "pza.supplylines";
     public const string SystemName = "supply";
     public const string MoonscriptId = "pza.moonscript";
@@ -35,15 +38,14 @@ public sealed class SupplyLinesMod : IMod
         context.AddSystem(RefugeeSaveSystem.Name, _ => new RefugeeSaveSystem(refugees), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddSystem(TreasureSaveSystem.Name, _ => new TreasureSaveSystem(treasure), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddDebugCommand("Supply Lines: readout (/supply)", _ => MoonscriptLink.Readout(8));
-        context.AddDebugCommand("Supply Lines: open / close ledger (Shift+U)", _ => { SupplyLedgerWindow.Toggle(); return "ledger"; });
+        context.AddDebugCommand("Supply Lines: open / close ledger", _ => { SupplyLedgerWindow.Toggle(); return "ledger"; });
         context.AddDebugCommand("Supply Lines: teleport selected to nearest live caravan", ctx => TeleportToCaravan(ctx, preferLive: true));
         context.AddDebugCommand("Supply Lines: teleport selected to nearest caravan (any)", ctx => TeleportToCaravan(ctx, preferLive: false));
 
         PzaUi.Log = context.Log;
         PzaUi.Install(context);
         SupplyLedgerWindow.Setup();
-        SupplyKeys.Install(context.Harmony, context.Log);
-        SupplyKeys.Pressed = SupplyLedgerWindow.Toggle;
+        SupplyKeys.Install(context);
         context.AddUi(new TradeMapMarkers(settings, admin));
         TradeMapLines.Install(context.Harmony, typeof(global::Meitou.Game.Ui.UiWorldMapView).Assembly, settings, admin, context.Log);
 

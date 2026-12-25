@@ -40,6 +40,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     bool _hungryOn;
     readonly ChronicleLink _chronicle = new();
     readonly BankingLink _banking = new();
+    readonly FiefdomLink _fiefdom = new();
     readonly List<Vector2> _playerPos = [];
     CaravanSquads? _caravanSquads;
     EngineCaravanSquads? _caravanHost;
@@ -118,7 +119,10 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
 
         EngineCaravanSquads.FillPlayerPositions(world, data, _playerPos);
         if (settings.RealSquads && _caravanSquads != null && _caravanHost != null)
+        {
+            _caravanSquads.Cfg.DefaultTemplate = CaravanTemplate();
             _caravanSquads.Sync(_world, _caravanHost, _playerPos);
+        }
         HourTreasure(world);
 
         if (settings.RuinRebuilding && _ruinHost != null)
@@ -148,6 +152,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             if (!first && settings.DailyLog && _impacts.Bound) log(_impacts.Summary());
             if (!first && settings.DailyLog && settings.FoodShelves && _shelfHost != null) log(_shelves.Summary());
             if (!first && settings.DailyLog && settings.Refugees) log(RefugeeReport());
+            if (!first && settings.DailyLog && _fiefdom.Stacks > 0) log(_fiefdom.Summary() + " since the world started");
             if (!first && settings.DailyLog) log(DailyReadout.Format(_world, _names, day, _lastStepMs));
             _chronicle.PushDailySnapshots(_world, _names, Math.Max(1, day + 1));
         }
@@ -300,6 +305,8 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 EconomyApi.PublishBank(_banking.ReadSummary(world));
             }
             EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed, () => settings.Enabled && admin?.Off != true && !_failed);
+            if (!_fiefdom.Bound && _fiefdom.Bind((w, _, place, item, units, price) => ReferenceEquals(w, world) ? FiefdomSale(place, item, units, price) : price))
+                log("linked to Fiefdom: what its caravan traders sell is priced by the town's stores and goes into them");
             _lastLiveMapTick = world.Tick;
             PublishMapSnapshot();
             if (population != null)
@@ -312,6 +319,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                     log($"custom caravan templates: {templates.CaravanCount} caravan, {templates.SmugglerCount} smuggler, {templates.GuardCount} guard ({CaravanTemplates.CaravanTag} FCS tag)");
                 _caravanSquads = new CaravanSquads(templates: templates) { Treasure = Treasure };
                 _caravanHost = new EngineCaravanSquads(world, data, population, siteByNode);
+                _caravanSquads.Cfg.DefaultTemplate = CaravanTemplate();
+                log(_caravanSquads.Cfg.DefaultTemplate == CaravanRecord.Own
+                    ? "caravans on the road belong to the faction of the town they left" : "caravans on the road are Traders Guild (vanilla squad)");
             }
             _lastNewsSeq = _world.Events.Count > 0 ? _world.Events[^1].Seq : 0;
             double now = double.IsFinite(world.GameHours) ? world.GameHours : 0;
@@ -356,6 +366,17 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         SupplyTrade.ApplyTrade(_world, _catalog, nodeId, sale.Record, sale.Units, playerSells, sale.Buyback);
         if (sale.Price > 0)
             _world.RecordPlayerTradeMoney(nodeId, playerSells ? -sale.Price : sale.Price);
+    }
+
+    /// <summary>0.13.5: the caravan squad that takes its town's faction, or the vanilla one (the setting is off, or the record is not there).</summary>
+    string CaravanTemplate() => settings.TownCaravans && data.Db.Find(CaravanRecord.Own) is not null ? CaravanRecord.Own : CaravanRecord.Vanilla;
+
+    /// <summary>0.13.4: one stack a Fiefdom caravan trader sells in a town (Fiefdom's sale handler). <paramref name="place"/> is the town's instance
+    /// id, or its record id when it has none.</summary>
+    long FiefdomSale(string place, string itemRecord, int units, long price)
+    {
+        if (!settings.Enabled || admin?.Off == true || !settings.FiefdomLink || !settings.DynamicPrices || _world == null || _catalog == null) return price;
+        return _fiefdom.Sell(_world, _catalog, $"town:{place}", itemRecord, units, price);
     }
 
     string? ResolveTradeNode(World world, int shopSquad, CharacterId customer)

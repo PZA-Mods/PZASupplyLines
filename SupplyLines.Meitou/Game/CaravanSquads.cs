@@ -38,7 +38,7 @@ public sealed class CaravanSquadConfig
     public float GoalRadius = 600f;
     public int MaxSquads = 4;
     public int FarSyncs = 4;
-    /// <summary>Default vanilla Traders Guild Caravan template (<c>1161-gamedata.base</c>, economy.md).</summary>
+    /// <summary>The squad without a tagged one of the faction's own; the system sets it (0.13.5, <c>CaravanRecord</c>). Default vanilla Traders Guild Caravan template (<c>1161-gamedata.base</c>, economy.md).</summary>
     public string DefaultTemplate = "1161-gamedata.base";
     /// <summary>0.13.0: the rich caravan's hired guards, vanilla "Mercenary wanderers" (a captain, 3 to 5 mercenaries, 1 to 3 heavies).</summary>
     public string GuardTemplate = "43388-rebirth.mod";

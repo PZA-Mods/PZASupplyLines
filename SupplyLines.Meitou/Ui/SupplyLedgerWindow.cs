@@ -20,7 +20,7 @@ public static class SupplyLedgerWindow
     public const int NewsShown = 50;
 
     static readonly string HelpText =
-        "PZA's Supply Lines Ledger (Shift+U)\n\n" +
+        "PZA's Supply Lines Ledger\n\n" +
         "- Shortages: Towns running low on food, iron, arms, or contraband, with live shop price multipliers (0.60x-2.20x ordinary; 0.80x-1.50x contraband).\n" +
         "- Caravans: Active supply, trade, and smuggler caravans moving on real roads (handed to real squads near you).\n" +
         "- Treasuries: Richest hubs vs. strapped towns (scales shop restock purses and daily NPC shopper wages), plus your auto-detected player outposts.\n" +
@@ -31,7 +31,7 @@ public static class SupplyLedgerWindow
         "- Rich caravans: every two or three weeks a rich town sends out its cats and goods with hired guards. The Shinobi Thieves' shops hold the stolen route for three days first (guild members can buy it; anyone can try to steal it). Carry it and the caravan is marked on your World Map in bright yellow. The cats are in its people's bags.\n" +
         "- World Map (M): shows the trade road network (gold = active caravan route, red/orange = dangerous road, violet = smuggler route) and live caravan markers with cargo tooltips. Toggleable in Settings -> Mods.\n\n" +
         "Console: `supply help` lists the status and admin commands.\n\n" +
-        "Controls: Shift+U toggles this window; Escape closes it; F7 hides it with the HUD; drag the title bar to move; Settings -> Mods toggles individual features.";
+        "Controls: Shift+U toggles this window (change it on Settings -> Controls); Escape closes it; F7 hides it with the HUD; drag the title bar to move; Settings -> Mods toggles individual features.";
 
     public static void Setup()
     {
@@ -49,7 +49,7 @@ public static class SupplyLedgerWindow
     public static void Close() => s_window?.Close();
 
     static string BuildLayout() => PzaLayout.Doc(
-        PzaLayout.Window("Root", "PZA'S SUPPLY LINES — LEDGER (Shift+U)", 0.22, 0.14, 0.56, 0.68,
+        PzaLayout.Window("Root", "PZA'S SUPPLY LINES — LEDGER", 0.22, 0.14, 0.56, 0.68,
             PzaLayout.Text("lbHeader", 0.03, 0.02, 0.94, 0.06, wrap: true),
             PzaLayout.Tabs("tbMain", 0.03, 0.09, 0.94, 0.80,
                 ("Shortages & Prices", [PzaLayout.List("lsShortages", 0.01, 0.02, 0.98, 0.96)]),

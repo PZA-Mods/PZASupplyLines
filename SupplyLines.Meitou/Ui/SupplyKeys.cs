@@ -1,40 +1,34 @@
-// PZA's Supply Lines for Meitou: Shift+U hotkey for the Supply Ledger window. Author: PZA. Licence: GPLv3 or later.
-// Never uses Ctrl, Alt, or Direct Control keys; stands down whenever a text box has keyboard focus (PzaUi.Typing).
-using HarmonyLib;
+// PZA's Supply Lines for Meitou: the Supply Ledger's key. Author: PZA. Licence: GPLv3 or later.
+// Meitou's own key action (ModContext.AddKeyAction, 0.23.0+): a row on Settings > Controls, Shift+U until the player changes it, kept by the
+// game. Meitou matches the chord, holds it back while a text box has the keyboard or the title is up, and calls Pressed on the host's thread.
 using Meitou.Game.Host.Input;
+using Meitou.Modding;
 using PZA.MeitouUi;
 
 namespace PZA.SupplyLines.Meitou.Ui;
 
 public static class SupplyKeys
 {
-    public static Action? Pressed;
-    static bool s_wasDown;
+    /// <summary>The name the player's own key is saved under (meitou.user.json, modBindings): never change it.</summary>
+    public const string ActionName = "ledger";
+    public static readonly Binding Default = Binding.Of(Key.U).With(KeyModifiers.Shift);
 
-    public static void Install(Harmony harmony, Action<string>? log = null)
+    public static void Install(ModContext context)
     {
         try
         {
-            var resolve = AccessTools.Method(typeof(InputBindings), "Resolve", [typeof(TickInput)]);
-            if (resolve == null) { log?.Invoke("Supply Ledger hotkey Shift+U unavailable (F10 > Mods still opens it)"); return; }
-            harmony.Patch(resolve, postfix: new HarmonyMethod(AccessTools.Method(typeof(SupplyKeys), nameof(ResolvePostfix))));
+            context.AddKeyAction(ActionName, Strings.LedgerKeyLabel, _ => Press(), Default);
+            context.Log(Strings.LedgerKeyReady);
         }
-        catch (Exception e)
+        catch (ArgumentException e)   // a refused name, label or default key: the mod goes on without a key
         {
-            log?.Invoke($"Supply Ledger hotkey Shift+U patch skipped ({e.GetType().Name}); F10 > Mods still opens it");
+            context.Log(Strings.LedgerKeyRefused(e.Message));
         }
     }
 
-    static void ResolvePostfix(TickInput input)
+    static void Press()
     {
-        bool shift = input.IsDown(Key.LeftShift) || input.IsDown(Key.RightShift);
-        bool ctrl = input.IsDown(Key.LeftControl) || input.IsDown(Key.RightControl);
-        bool alt = input.IsDown(Key.LeftAlt) || input.IsDown(Key.RightAlt);
-        bool down = shift && !ctrl && !alt && input.IsDown(Key.U);
-        bool fresh = down && !s_wasDown;
-        s_wasDown = down;
-
-        if (!fresh || PzaUi.Typing || !PzaUi.InGame) return;
-        Pressed?.Invoke();
+        if (PzaUi.Typing || !PzaUi.InGame) return;
+        SupplyLedgerWindow.Toggle();
     }
 }
