@@ -20,7 +20,7 @@ public static class Strings
     /// <summary>A joined game whose server sends no ledger (a Meitou without networked mod data).</summary>
     public static string LedgerOnServer => "runs on the server; the ledger shows in single player for now";
 
-    public static string AdminUsage => "supply help|status|ledger [place]|stock <place>|on|off|treasure [now|go]|reset [--yes]|reload";
+    public static string AdminUsage => "supply help|status|ledger [place]|stock <place>|on|off|treasure [now|go|give]|squads|reset [--yes]|reload";
 
     public static string AdminHelp => """
         Supply Lines admin commands (help and status: anyone; the rest: single player, the server, or a player on the server's pza-admins.txt)
@@ -64,6 +64,8 @@ public static class Strings
         "siege_began" => $"{placeName} is under siege and its supply lines are cut",
         "siege_lifted" => $"The siege of {placeName} has lifted; rebuilding has begun",
         "town_raided" => $"Raiders struck {placeName}'s stores ({amount:F0} goods looted or destroyed)",
+        "loot_home" => $"Raiders brought {amount:F0} goods home to {placeName}, taken from {otherName ?? "a town"}",
+        "loot_lost" => $"Raiders lost the {amount:F0} goods they took from {otherName ?? "a town"} near {placeName}",
         "lair_cleared" => $"A bandit lair near {placeName} was cleared, making the roads safer",
         "ruin_repaired" => $"Settlers at {placeName} repaired a ruined building using delivered materials",
         "settlement_rebuilt" => $"{placeName} has been rebuilt from ruins into a working settlement",

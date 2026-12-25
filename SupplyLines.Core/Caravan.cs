@@ -24,6 +24,16 @@ public sealed class Caravan
     /// <summary>0.13.0: left out of the World Map and the ledger's list until the player has its route.</summary>
     public bool Hidden { get; set; }
 
+    /// <summary>0.14.0: a raid's loot on its way to the raiders' home. <see cref="Good"/> and <see cref="Amount"/> are its largest part.</summary>
+    public bool Loot { get; init; }
+    /// <summary>The loot's other goods, by good (null: none).</summary>
+    public double[]? Extra { get; init; }
+    /// <summary>The live squad's bags hold the loot (reset when the squad is made anew).</summary>
+    public bool Packed { get; set; }
+
+    public double Carried(Good g) => (g == Good ? Amount : 0) + (Extra?[(int)g] ?? 0);
+    public double Total { get { double s = Amount; if (Extra != null) foreach (double x in Extra) s += x; return s; } }
+
     public string CurrentFrom => Hop >= 0 && Hop < Path.Length ? Path[Hop] : From;
     public string CurrentTo => Hop >= 0 && Hop + 1 < Path.Length ? Path[Hop + 1] : To;
 }

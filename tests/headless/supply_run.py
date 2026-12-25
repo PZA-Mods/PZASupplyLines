@@ -102,13 +102,19 @@ def cmd_start(args):
         game = h.stage(version)
         m, listed = mirror(with_dustlife=with_dustlife)
         (run / "profile" / "meitou.user.json").write_text(json.dumps(h.PROFILE, indent=1), encoding="utf-8")
+        # From Meitou 0.25 on the game keeps its settings, saves and caches in its DATA folder, not the working folder: without
+        # MEITOU_DATA_DIR a headless run reads and WRITES the player's real %LOCALAPPDATA%\Meitou (seen 2026-12-21). Caches are kept there
+        # between runs; the settings start afresh each time. Older Meitou reads the working folder's file above.
+        data_dir = h.OUT / "meitou-data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        (data_dir / "meitou.user.json").write_text(json.dumps(h.PROFILE, indent=1), encoding="utf-8")
         (run / "mods.cfg").write_text("\n".join(listed) + "\n", encoding="utf-8")
         (run / "guard-before.json").write_text(json.dumps(h.snapshot()), encoding="utf-8")
         h.keep_user_files(run)
-        render = ["--upscaler", "off", "--render-scale", "1", "--no-gi", "--seed", seed]
+        render = ["--upscaler", "off", "--render-scale", "1", "--no-gi", "--low-end", "--no-foliage", "--texture-quality", "4", "--seed", seed]  # light: the memory guard closed a full one at 8.6 GB
         cmd = [str(game / "MeitouClient.exe"), "--new-game", "Wanderer", "--headless", "--size", "960x540", *render,
                "--cache-root", str(h.OUT / "cache"), "--mods-cfg", str(run / "mods.cfg"), "--control-dir", str(run / "ctl")]
-        env = dict(os.environ, KENSHI_PATH=str(m), TEMP=str(run / "tmp"), TMP=str(run / "tmp"))
+        env = dict(os.environ, MEITOU_DATA_DIR=str(data_dir), KENSHI_PATH=str(m), TEMP=str(run / "tmp"), TMP=str(run / "tmp"))
         for k in ("MEITOU_CONTROL_DIR", "MEITOU_MODS_CFG", "MEITOU_HEADLESS", "DOTNET_STARTUP_HOOKS"):
             env.pop(k, None)
         h.log("mods: " + ", ".join(listed))

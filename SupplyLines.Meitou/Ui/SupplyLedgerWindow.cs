@@ -24,6 +24,8 @@ public static class SupplyLedgerWindow
         "- Shortages: Towns running low on food, iron, arms, or contraband, with live shop price multipliers (0.60x-2.20x ordinary; 0.80x-1.50x contraband).\n" +
         "- Caravans: Active supply, trade, and smuggler caravans moving on real roads (handed to real squads near you).\n" +
         "- Treasuries: Richest hubs vs. strapped towns (scales shop restock purses and daily NPC shopper wages), plus your auto-detected player outposts.\n" +
+        "- How towns are doing (on the Treasuries tab): thriving, steady, struggling or failing, from food, shortages, treasury and goods arriving over the last days. It moves over days, not hours, and changes nothing by itself.\n" +
+        "- Raid loot (with Dustlife): whoever raids or conquers a town takes about a fifth of its stores. Half of that is destroyed, half walks to their nearest place, marked red on the World Map. It is theirs only if they get there. Near you they are a real squad with the loot in their bags.\n" +
         "- News: the last 50 things that happened, newest first: famines, raided caravans, cut roads, smuggler busts, sieges, raids, repaired buildings, rebuilt settlements, and (with The Wasteland Remembers) goods taken from towns and townsfolk knocked out or killed.\n" +
         "- Rebuilding: faction-held ruins with buildings still ruined. Each repair costs 12 building materials delivered by caravan, at most one a day per place; when the last building of a ruin is repaired it becomes a working settlement. Counts are since the game was started or loaded.\n" +
         "- Hungry towns: a town on Shortages that has eaten under 90% of its need over about the last day shows 'eating N% of its need'. Its own people go Hungry (Really Hungry on short rations, never starved), and its food shops restock less food: the fresh food is cut to that share, never below a quarter, and not while you stand near the trader. Both pass once the town is fed.\n\n" +
@@ -98,6 +100,7 @@ public static class SupplyLedgerWindow
         var shortRows = new List<(double Score, string Line)>();
         var treasRows = new List<(double Mult, string Line)>();
         var baseLines = new List<string>();
+        var bands = new Dictionary<string, List<(double Score, string Name)>>(StringComparer.Ordinal);
 
         foreach (var row in nodes)
         {
@@ -129,6 +132,8 @@ public static class SupplyLedgerWindow
                 if (isPlayer) baseLines.Add("[YOUR BASE] " + line);
                 else treasRows.Add((purseMult, line));
             }
+            if (EconomyApi.Prosperity(id) is { Length: > 0 } band)
+                (bands.TryGetValue(band, out var towns) ? towns : bands[band] = []).Add((EconomyApi.ProsperityScore(id), name + tag));
         }
 
         shortRows.Sort((a, b) => b.Score.CompareTo(a.Score));
@@ -145,6 +150,12 @@ public static class SupplyLedgerWindow
             double amt = c.TryGetValue("Amount", out var av) && av is double ad ? ad : 0;
             double prog = c.TryGetValue("Progress", out var prv) && prv is double prd ? prd : 0;
             bool smug = c.TryGetValue("Smuggler", out var sv) && sv is true;
+            if (c.TryGetValue("Loot", out var lv) && lv is true)
+            {
+                double all = c.TryGetValue("Total", out var ttv) && ttv is double ttd ? ttd : amt;
+                carLines.Add($"[RAID LOOT] {from} -> {to}: {all:F0} goods, mostly {good} ({prog * 100:F0}%)");
+                continue;
+            }
             string kind = smug ? "[SMUGGLER] " : "";
             carLines.Add($"{kind}{from} -> {to}: {amt:F0} {good} ({prog * 100:F0}%)");
         }
@@ -154,6 +165,18 @@ public static class SupplyLedgerWindow
         var tOut = new List<string>();
         if (EconomyApi.BankSummary is { Length: > 0 } bank) tOut.Add(bank);
         if (baseLines.Count > 0) tOut.AddRange(baseLines);
+        if (bands.Count > 0)
+        {
+            tOut.Add("--- How towns are doing ---");
+            foreach (string band in new[] { "failing", "struggling", "steady", "thriving" })
+                if (bands.TryGetValue(band, out var towns))
+                {
+                    // the worst first; the best first among the thriving
+                    var order = band == "thriving" ? towns.OrderByDescending(t => t.Score) : towns.OrderBy(t => t.Score);
+                    string names = string.Join(", ", order.ThenBy(t => t.Name, StringComparer.Ordinal).Take(8).Select(t => t.Name));
+                    tOut.Add($"{char.ToUpperInvariant(band[0])}{band[1..]} ({towns.Count}): {names}{(towns.Count > 8 ? ", ..." : "")}");
+                }
+        }
         tOut.Add("--- Richest Hubs ---");
         tOut.AddRange(treasRows.Take(10).Select(x => x.Line));
         if (treasRows.Count > 10)

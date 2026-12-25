@@ -67,6 +67,14 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
     readonly HashSet<int> _done = [];
     public IReadOnlyCollection<int> Done => _done;
     readonly Dictionary<int, Vector2> _guardGoal = [];          // the last order given, so a guard isn't told the same thing every second
+    /// <summary>0.14.0: War Orchestration's limit, shared by every mod (null: only <see cref="CaravanSquadConfig.MaxSquads"/>).</summary>
+    public ISquadBudget? Budget { get; init; }
+    public const string ClaimPrefix = "pza.supplylines:";
+    /// <summary>What each live squad of ours is claimed as, by platoon.</summary>
+    readonly Dictionary<int, string> _claimed = [];
+    public IReadOnlyDictionary<int, string> Claimed => _claimed;
+    static string KeyOf(long caravanId) => ClaimPrefix + caravanId.ToString(CultureInfo.InvariantCulture);
+    static string GuardKey(long caravanId, int n) => FormattableString.Invariant($"{ClaimPrefix}{caravanId}:guard{n}");
     public CaravanSquadConfig Cfg { get; } = cfg ?? new CaravanSquadConfig();
     readonly CaravanTemplates _templates = templates ?? CaravanTemplates.Empty;
 
@@ -100,8 +108,36 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
         Follow(world, host, players);
         foreach (int id in _done.ToList())
             if (host.Look(id) is not { Dead: false, Size: > 0 } || (!host.Loaded(id) && host.GiveBack(id))) _done.Remove(id);
+        Reclaim();
         HandOver(world, host, players);
         Steer(world, host);
+    }
+
+    /// <summary>Gives back the places of squads that are gone, and claims for live ones that have none (found after a load, when the limit was full).
+    /// A squad that is already in the world stays, whether or not there is a place for it.</summary>
+    void Reclaim()
+    {
+        if (Budget is not { } b) return;
+        ReleaseGone();
+        foreach (var (cid, p) in _platoonOf) if (!_claimed.ContainsKey(p) && b.Claim(KeyOf(cid))) _claimed[p] = KeyOf(cid);
+        foreach (int p in _done) if (!_claimed.ContainsKey(p) && b.Claim($"{ClaimPrefix}done{p}")) _claimed[p] = $"{ClaimPrefix}done{p}";
+        foreach (var (p, cid) in _guards)
+        {
+            if (_claimed.ContainsKey(p)) continue;
+            int n = 0;
+            while (_claimed.ContainsValue(GuardKey(cid, n))) n++;
+            if (b.Claim(GuardKey(cid, n))) _claimed[p] = GuardKey(cid, n);
+        }
+    }
+
+    void ReleaseGone()
+    {
+        if (Budget is not { } b || _claimed.Count == 0) return;
+        foreach (int p in _claimed.Keys.Where(p => !_platoonOf.ContainsValue(p) && !_guards.ContainsKey(p) && !_done.Contains(p)).ToList())
+        {
+            b.Release(_claimed[p]);
+            _claimed.Remove(p);
+        }
     }
 
     void Relink(SupplyWorld world, ICaravanHost host)
@@ -110,6 +146,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
         _platoonOf.Clear();
         _guards.Clear();
         _done.Clear();
+        _claimed.Clear();
         _guardGoal.Clear();                                       // a sync repeats every order once
         foreach (var (platoonId, tag) in host.Tagged())
         {
@@ -151,8 +188,8 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             if (dest != null)
             {
                 var goal = new Vector2((float)dest.X, (float)dest.Z);
-                // the rich caravan's cats are in its bags, so it counts as safe only out of the player's sight
-                if (Vector2.Distance(pos, goal) <= Cfg.GoalRadius && (!c.Treasure || !host.Loaded(platoonId) || !host.CanGiveBack))
+                // the rich caravan's cats (and a raid's loot) are in its bags, so it counts as safe only out of the player's sight
+                if (Vector2.Distance(pos, goal) <= Cfg.GoalRadius && (!(c.Treasure || c.Loot) || !host.Loaded(platoonId) || !host.CanGiveBack))
                 {
                     if (host.CanGiveBack && (host.Loaded(platoonId) || !host.GiveBack(platoonId))) { host.Release(platoonId); _done.Add(platoonId); }
                     world.ArriveExternal(cid);
@@ -185,7 +222,9 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
     void HandOver(SupplyWorld world, ICaravanHost host, IReadOnlyList<Vector2> players)
     {
         if (players.Count == 0) return;
-        if (Treasure is { State: TreasureState.OnRoad } run && world.FindCaravan(run.CaravanId) is { External: false } rich && TryHandOver(world, host, players, rich))
+        // with a shared limit the rich caravan waits off screen until there is a place for it and one guard squad: never unguarded
+        if (Treasure is { State: TreasureState.OnRoad } run && world.FindCaravan(run.CaravanId) is { External: false } rich && InRing(world, players, rich, out _)
+            && (Cfg.GuardSquads <= 0 || Budget?.Claim(GuardKey(rich.Id, 0)) != false) && TryHandOver(world, host, players, rich))
         {
             run.Packed = false;                                       // a new squad: its bags are empty
             var (gx, gz) = world.CaravanPosition(rich);
@@ -193,12 +232,16 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             var to = world.Find(rich.To) is { } d ? new Vector2((float)d.X, (float)d.Z) : at;
             for (int i = 0; i < Cfg.GuardSquads; i++)
             {
+                if (Budget?.Claim(GuardKey(rich.Id, i)) == false) break;
                 int id = host.Spawn(rich.Faction, _templates.PickGuard(rich.Faction, rich.Id + i, Cfg.GuardTemplate), rich.From, at, to,
                     GuardPrefix + rich.Id.ToString(CultureInfo.InvariantCulture));
-                if (id >= 0) _guards[id] = rich.Id;
+                if (id < 0) { Budget?.Release(GuardKey(rich.Id, i)); continue; }
+                _guards[id] = rich.Id;
+                if (Budget != null) _claimed[id] = GuardKey(rich.Id, i);
             }
             return;
         }
+        if (Treasure is { State: TreasureState.OnRoad } off && Budget != null && !_guards.ContainsValue(off.CaravanId)) Budget.Release(GuardKey(off.CaravanId, 0));
         if (_platoonOf.Count + _done.Count >= Cfg.MaxSquads) return;
 
         foreach (var c in world.Caravans)
@@ -209,20 +252,28 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
         }
     }
 
+    bool InRing(SupplyWorld world, IReadOnlyList<Vector2> players, Caravan c, out Vector2 pos)
+    {
+        var (cx, cz) = world.CaravanPosition(c);
+        pos = new Vector2((float)cx, (float)cz);
+        float dist = NearestDist(pos, players);
+        return dist >= Cfg.MinRadius && dist <= Cfg.HandOverRadius;
+    }
+
     bool TryHandOver(SupplyWorld world, ICaravanHost host, IReadOnlyList<Vector2> players, Caravan c)
     {
         if (world.Find(c.To) is not { } dest) return false;
-        var (cx, cz) = world.CaravanPosition(c);
-        var pos = new Vector2((float)cx, (float)cz);
-        float dist = NearestDist(pos, players);
-        if (dist < Cfg.MinRadius || dist > Cfg.HandOverRadius) return false;
+        if (!InRing(world, players, c, out var pos)) return false;
+        if (Budget?.Claim(KeyOf(c.Id)) == false) return false;
 
         var goal = new Vector2((float)dest.X, (float)dest.Z);
         string templateId = _templates.Pick(c.Faction, c.Smuggler, c.Id, Cfg.DefaultTemplate);
         int platoonId = host.Spawn(c.Faction, templateId, c.From, pos, goal, TagOf(c.Id));
-        if (platoonId < 0) return false;
+        if (platoonId < 0) { Budget?.Release(KeyOf(c.Id)); return false; }
         c.External = true;
+        c.Packed = false;                                             // a new squad: its bags are empty
         _platoonOf[c.Id] = platoonId;
+        if (Budget != null) _claimed[platoonId] = KeyOf(c.Id);
         HandedOver++;
         return true;
     }
@@ -273,6 +324,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             }
             if (!host.CanGiveBack || (!host.Loaded(guard) && host.GiveBack(guard))) _guards.Remove(guard);
         }
+        ReleaseGone();
     }
 
     static float NearestDist(Vector2 at, IReadOnlyList<Vector2> players)

@@ -9,7 +9,7 @@
 //               at a node of the enemy within 5 road days; wins 40%
 //   minors      3% a day per town of a major with a lair or a minor's place within 3 road days; wins 40%
 //   wild        1% a day per working node of a major; wins 30%
-//   leave-alone a faction fed under 60% over the last week is left alone by bands and minors
+//   mercy       a faction fed under 60% over the last week is left alone by bands and minors
 //   won raid    a quarter of each stored good (our ApplyRaidShock at 0.25, half to the raider's nearest node for a band), and the node's
 //               food making stops 3 days (its "workers out"); a second loss within 7 days stops it 5 days (#57's wreck + 3-7 day rebuild)
 //   shocks      a food deposit fails 3-7 days at 0.3% a day (our own road hazards stand in for its lost shipments)

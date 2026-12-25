@@ -68,7 +68,7 @@ static class Program
         }),
         new("supply.shock", 600, ShockFuzz, fz =>
         {
-            foreach (var rule in new[] { "siege_began", "siege_lifted", "town_raided", "lair_cleared" })
+            foreach (var rule in new[] { "siege_began", "siege_lifted", "town_raided", "lair_cleared", "loot_sent", "loot_home", "loot_lost", "loot_reloaded" })
                 fz.Expect(fz.Counted(rule) > 0, $"rule '{rule}' never fired in {fz.Case} cases");
         }),
         new("supply.money", 600, MoneyFuzz, fz =>
@@ -718,6 +718,16 @@ static class Program
                 string? to = fz.Bool() ? camp.Id : null;
                 double lost = w.ApplyRaidShock(town.Id, to, frac, raider.Faction);
                 if (lost > 0) fz.Count("town_raided");
+                if (w.Caravans.Any(c => c.Loot))
+                {
+                    using var ms = new MemoryStream();                          // 0.14.0: a save with loot on the road changes nothing
+                    w.Write(ms);
+                    var hash = w.StateHash();
+                    ms.Position = 0;
+                    w.Read(ms);
+                    if (!fz.Expect(w.StateHash().Equals(hash), "loot changed over a save")) return;
+                    fz.Count("loot_reloaded");
+                }
             }
             else if (op == 3)
             {
@@ -735,6 +745,9 @@ static class Program
             foreach (var g in Goods.All)
                 if (!fz.Expect(w.LedgerError(g) <= SupplyWorld.LedgerTolerance, $"shock ledger off for {Goods.Key(g)}")) return;
         }
+        for (int n = 0; n < w.LootSent; n++) fz.Count("loot_sent");
+        for (int n = 0; n < w.LootHome; n++) fz.Count("loot_home");
+        for (int n = 0; n < w.LootLost; n++) fz.Count("loot_lost");
     }
 
     /// <summary>0.13.0: the rich caravan over a random line of towns: both ledgers balance at every step, a hidden one is on no map, a load

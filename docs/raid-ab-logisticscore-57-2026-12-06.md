@@ -12,7 +12,7 @@ half its food over 7 days. This note runs that protocol on both economies.
 - **Supply Lines**: `tools/RaidAB` (this repo), the same protocol ported onto our world as the mod builds it:
   - war bands every 5 to 9 days (HN against UC and the Shek both ways, the Cannibals against every major), winning 40%;
   - minor raiders at 3% a day, winning 40%; wild raids at 1% a day, winning 30%;
-  - #57's leave-alone rule (a faction fed under 60% over the last week is left alone by bands and minors);
+  - #57's mercy rule (a faction fed under 60% over the last week is left alone by bands and minors);
   - the player raids the node making most of the faction's food every 2 days and ambushes its biggest caravan on the days between, 90%.
   - A won raid is our own `ApplyRaidShock` at a quarter of the stores, and the node's food making stops 3 days (5 on a second loss within 7
     days), standing in for #57's workers out and its wreck and rebuild.
@@ -32,7 +32,7 @@ Our run reproduces #57's published numbers exactly (0 alone in 150 days, 18 of 2
 
 - **Logistics Core gives the player a lever.** Raiding one major for 30 days collapses it in 18 of 24 runs, and every one recovers. That is
   its design rule. The cost: with no player its factions sit at 51% to 88% fed for the whole run, and the Western Hive hovers at 51% to 63%,
-  right on the collapse line (#57 keeps the war off a faction that is down).
+  right on the collapse line (the mercy rule keeps the war off it).
 - **Supply Lines doesn't starve, by choice.** Since 0.9.1 every inhabited place farms or shops for its own need and keeps a 2-day
   subsistence floor, so nobody goes hungry, raids or not. That was the user's decision ("do we really need to starve people?"). It also means
   the player cannot starve a faction by raiding its food: the pressure shows as stock shortage and prices, not hunger.

@@ -66,6 +66,24 @@ public static class SupplySave
         }
     }
 
+    /// <summary>0.14.0: applies the towns' prosperity (<see cref="ProsperitySaveSystem"/>); a refused one logs one line and starts at "steady".</summary>
+    public static bool TryLoadProsperity(Prosperity towns, byte[]? bytes, Action<string>? log)
+    {
+        towns.Reset();
+        if (bytes == null || bytes.Length == 0) return false;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            towns.Read(ms);
+            return true;
+        }
+        catch (InvalidDataException e)
+        {
+            log?.Invoke($"saved prosperity could not be read ({e.Message}): every town starts at steady");
+            return false;
+        }
+    }
+
     /// <summary>
     /// Applies <paramref name="pendingBytes"/> to <paramref name="world"/>. Returns true on a clean load; on any refusal
     /// (<see cref="InvalidDataException"/> or oversized capture), logs one line, reseeds to day one, and returns false.

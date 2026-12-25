@@ -1,4 +1,4 @@
-# Supply Lines 0.10.0: farms feed their region (2026-12-06)
+# Supply Lines 0.10.0: farms feed their region (2026-12-06, branch `supply-regions`)
 
 The 12-06 A/B against Logistics Core #57 (`raid-ab-logisticscore-57-2026-12-06.md`) showed 0.9.1 was too safe to matter. Every place fed
 itself, and the floor gave full meals, so raids and caravans changed nothing. 0.10.0 keeps "no town ever empties" and makes the supply

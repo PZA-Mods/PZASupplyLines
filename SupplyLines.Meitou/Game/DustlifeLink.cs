@@ -16,6 +16,12 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
     bool _bound;
     long _lastGen = -1;
     long _lastSeq;
+    /// <summary>0.14.0: who is raiding or besieging a place. Dustlife says "raid" when a party sets off, "siege_begin" when attackers of either
+    /// kind are there, and "overrun" when they beat the defenders ("took..." when a place falls without that).</summary>
+    readonly Dictionary<string, (string Faction, double Since, bool There, bool Raid)> _attacks = new(StringComparer.Ordinal);
+    const double RaidHours = 24 * 10, SiegeHours = 24 * 60;
+    public int AttacksUnderWay => _attacks.Count;
+    public int ConquestsApplied;
 
     public bool Bound => _bound;
     public int Syncs, BesiegedCount, WarEventsRead, RaidsApplied, Failed;
@@ -40,14 +46,18 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
     }
 
     /// <summary>Syncs siege state and war-driven road risk from Dustlife (once per game hour). Decays road risk slightly each step.</summary>
-    public void Sync(SupplyWorld world)
+    /// <param name="lootTravels">0.14.0: a raid's loot walks to the raiders' nearest place (Dustlife's own bands carry none); false: it is gone.</param>
+    public void Sync(SupplyWorld world, bool lootTravels = true)
     {
         if (!Bind()) return;
         try
         {
             if (_active?.GetValue(null) is bool on && !on) return;
+            bool old = false;                                              // Dustlife keeps its news in the save: what it tells first after a load has been paid for
             if (_generation?.GetValue(null) is long gen && gen != _lastGen)
             {
+                old = true;
+                _attacks.Clear();
                 _lastGen = gen;
                 _lastSeq = 0;
             }
@@ -81,18 +91,13 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
                 {
                     if (ev.TryGetValue("Seq", out var sv) && sv is long seq && seq > _lastSeq) _lastSeq = seq;
                     string key = ev.TryGetValue("Key", out var kv) ? kv?.ToString() ?? "" : "";
+                    FollowAttack(world, key, ev, old, lootTravels);
                     if (key is not ("march" or "raid" or "siege" or "siege_began")) continue;
                     if (!ev.TryGetValue("Node", out var nv) || nv is not string nodeId || nodeId.Length == 0) continue;
                     if (world.Roads is { } r)
                     {
                         foreach (var e in r.Neighbors(nodeId))
                             if (e.HostileBandsNear < 5) e.HostileBandsNear++;
-                    }
-                    if (key == "raid")
-                    {
-                        string? faction = ev.TryGetValue("Faction", out var fv) ? fv?.ToString() : null;
-                        if (world.ApplyRaidShock(nodeId, null, world.Cfg.RaidLossFrac, faction) > 0)
-                            RaidsApplied++;
                     }
                     WarEventsRead++;
                 }
@@ -106,6 +111,41 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
         }
     }
 
+    /// <summary>Raiders and conquerors take goods when they have won, not when they set off; beaten back or never seen again, they take nothing.
+    /// A conquest takes goods only while loot travels: without that it costs the town's stores nothing, as before 0.14.0.</summary>
+    void FollowAttack(SupplyWorld world, string key, IReadOnlyDictionary<string, object> ev, bool old, bool lootTravels)
+    {
+        string S(string k) => ev.TryGetValue(k, out var v) ? v?.ToString() ?? "" : "";
+        string node = S("Node"), faction = S("Faction");
+        if (node.Length == 0) return;
+        double now = ev.TryGetValue("Hours", out var hv) && hv is double h && double.IsFinite(h) ? h : 0;
+        bool known = _attacks.TryGetValue(node, out var a);
+        if (known && now - a.Since > (a.There ? SiegeHours : RaidHours)) { _attacks.Remove(node); known = false; }
+        switch (key)
+        {
+            case "raid":
+                if (faction.Length > 0 && !(known && a.There)) _attacks[node] = (faction, now, false, true);
+                return;
+            case "siege_begin":
+                if (faction.Length > 0 && !(known && a.There)) _attacks[node] = (faction, now, true, known && a.Raid && a.Faction == faction);
+                return;
+            case "siege_end":                                              // one faction gave up or was driven off; Other names it
+            case "siege_broken":
+                if (known && S("Other") is var gone && (gone.Length == 0 || gone == a.Faction)) _attacks.Remove(node);
+                return;
+        }
+        bool took = key == "took" || key.StartsWith("took_", StringComparison.Ordinal);
+        if (key != "overrun" && !took) return;
+        _attacks.Remove(node);
+        string winner = took ? faction : known && a.There ? a.Faction : "";
+        if (old || winner.Length == 0) return;
+        bool raid = known && a.Raid && a.Faction == winner;
+        if (!raid && !lootTravels) return;
+        string? home = lootTravels && world.Find(node) is { } hit ? world.RaiderHome(winner, hit)?.Id : null;
+        if (world.ApplyRaidShock(node, home, world.Cfg.RaidLossFrac, winner) <= 0) return;
+        if (raid) RaidsApplied++; else ConquestsApplied++;
+    }
+
     public string Summary() =>
-        $"Dustlife: {(_bound ? "linked" : "not found")}, {Syncs} syncs, {BesiegedCount} besieged, {WarEventsRead} war alerts, {Failed} failed";
+        $"Dustlife: {(_bound ? "linked" : "not found")}, {Syncs} syncs, {BesiegedCount} besieged, {WarEventsRead} war alerts, goods taken by {RaidsApplied} raids and {ConquestsApplied} conquests, {Failed} failed";
 }

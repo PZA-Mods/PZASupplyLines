@@ -59,6 +59,25 @@ public sealed partial class SupplyLinesSystem
         }
     }
 
+    long _nextLootTick;
+
+    /// <summary>0.14.0: a raid's loot is in the live party's bags (up to a dozen items of each good), so robbing them pays.</summary>
+    void PackLoot(World world)
+    {
+        if (_world == null || _treasureHost is not { } host || _caravanSquads is not { ActiveSquads.Count: > 0 } live || world.Tick < _nextLootTick) return;
+        _nextLootTick = world.Tick + CarriedTicks;
+        foreach (var (id, platoon) in live.ActiveSquads)
+        {
+            if (_world.FindCaravan(id) is not { Loot: true, Packed: false } c) continue;
+            bool there = true;
+            foreach (var g in Goods.All)
+                if (there && c.Carried(g) >= 0.5) there = host.Pack(platoon, 0, g, Math.Round(c.Carried(g))) != null;
+            if (!there) continue;                                          // not loaded yet: nothing was put in
+            c.Packed = true;
+            log($"raiders from {NameOf(c.To)} carry {c.Total:F0} looted goods home from {NameOf(c.From)} (live squad {platoon})");
+        }
+    }
+
     void TellEnded(World world)
     {
         foreach (var e in Treasure.TakeEnded())

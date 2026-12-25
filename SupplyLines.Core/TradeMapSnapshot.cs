@@ -37,7 +37,8 @@ public readonly record struct TradeCaravanPin(
     bool Smuggler,
     bool External,
     bool Treasure = false,
-    float LeavesIn = 0);
+    float LeavesIn = 0,
+    bool Loot = false);
 
 /// <summary>
 /// Immutable snapshot of all road edges and active caravans for lock-free World Map rendering.
@@ -89,10 +90,11 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
                 fromName,
                 toName,
                 Goods.Key(c.Good),
-                c.Amount,
+                c.Total,
                 c.Smuggler,
                 c.External,
-                c.Treasure));
+                c.Treasure,
+                Loot: c.Loot));
         }
 
         var roadEdges = world.Roads?.Edges;
@@ -145,6 +147,8 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
                 : pin.External ? "On the road (live squad)" : "On the road";
             return $"Type\tRich caravan (stolen route)\nRoute\t{pin.FromName} -> {pin.ToName}\nCargo\tcats and {FriendlyGood(pin.GoodKey)}\nGuards\theavy\nNow\t{when}";
         }
+        if (pin.Loot)
+            return string.Create(CultureInfo.InvariantCulture, $"Type\tRaid loot{(pin.External ? " (live squad)" : " (off-screen)")}\nTaken from\t{pin.FromName}\nGoing to\t{pin.ToName}\nCargo\t{Math.Max(0, pin.Amount):F0} goods, mostly {FriendlyGood(pin.GoodKey)}");
         string kind = (pin.Smuggler, pin.External) switch
         {
             (true, true) => "Smuggler (live squad)",
@@ -202,7 +206,7 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
             WriteShort(w, c.ToName);
             WriteShort(w, c.GoodKey);
             w.Write((float)Math.Clamp(double.IsFinite(c.Amount) ? c.Amount : 0, 0, 1e9));
-            byte flags = (byte)((c.Smuggler ? 1 : 0) | (c.External ? 2 : 0) | (c.Treasure ? 4 : 0));
+            byte flags = (byte)((c.Smuggler ? 1 : 0) | (c.External ? 2 : 0) | (c.Treasure ? 4 : 0) | (c.Loot ? 8 : 0));       // 8: 0.14.0, an older reader ignores it
             w.Write(flags);
             if (c.Treasure) w.Write(float.IsFinite(c.LeavesIn) ? c.LeavesIn : 0f);
         }
@@ -239,7 +243,7 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
             float amount = r.ReadSingle();
             byte flags = r.ReadByte();
             bool treasure = (flags & 4) != 0;
-            caravans[i] = new TradeCaravanPin(id, x, z, from, to, good, amount, (flags & 1) != 0, (flags & 2) != 0, treasure, treasure ? r.ReadSingle() : 0);
+            caravans[i] = new TradeCaravanPin(id, x, z, from, to, good, amount, (flags & 1) != 0, (flags & 2) != 0, treasure, treasure ? r.ReadSingle() : 0, (flags & 8) != 0);
         }
 
         return new TradeMapSnapshot(hours, edges, caravans);

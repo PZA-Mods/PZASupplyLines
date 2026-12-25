@@ -52,6 +52,11 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     /// <summary>0.10.4: the refugees and their save section, shared with <see cref="RefugeeSaveSystem"/>.</summary>
     public RefugeeStore RefugeeStore { get; init; } = new();
     Refugees _refugees => RefugeeStore.Refugees;
+    /// <summary>0.14.0: how well each town is doing, and its save section, shared with <see cref="ProsperitySaveSystem"/>.</summary>
+    public ProsperityStore ProsperityStore { get; init; } = new();
+    Prosperity Towns => ProsperityStore.Towns;
+    /// <summary>0.14.0: War Orchestration's shared limit of real squads; null without it.</summary>
+    public WarOrchestrationLink? Budget { get; private set; }
     EngineFoodShelves? _shelfHost;
     readonly PlayerBaseSync _playerBaseSync = new();
     EnginePlayerBases? _playerBaseHost;
@@ -80,6 +85,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         }
 
         WatchTreasure(world);
+        PackLoot(world);
         if (settings.RealSquads && _caravanHost != null && _caravanSquads is { } live
             && (live.ActiveSquads.Count > 0 || live.Guards.Count > 0) && world.Tick >= _nextSteerTick)
         {
@@ -103,7 +109,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
 
         if (settings.DustlifeLink)
         {
-            _dustlife.Sync(_world);
+            _dustlife.Sync(_world, settings.RaidLoot);
             if (_dustlife.Bound && !_dustlifeSaid) { _dustlifeSaid = true; log("linked to Dustlife: sieges and war road risk active"); }
         }
 
@@ -113,6 +119,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         for (int i = 0; i < steps; i++) _world.Step(1.0);
         _lastStepMs = Stopwatch.GetElapsedTime(t0).TotalMilliseconds / steps;
         _townFed.Update(_world, steps);
+        Towns.Update(_world, _townFed.Fed, steps);
         MoveRefugees(steps);
         HungryTownsfolk();
         _lastHour = Math.Floor(hours);
@@ -153,6 +160,11 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             if (!first && settings.DailyLog && settings.FoodShelves && _shelfHost != null) log(_shelves.Summary());
             if (!first && settings.DailyLog && settings.Refugees) log(RefugeeReport());
             if (!first && settings.DailyLog && _fiefdom.Stacks > 0) log(_fiefdom.Summary() + " since the world started");
+            if (!first && settings.DailyLog)
+            {
+                log($"towns: {Towns.Summary()}; raid loot since the world started: {_world.LootSent} parties set out, {_world.LootHome} came home, {_world.LootLost} lost it on the way, {_world.LootLeft} too little to carry");
+                if (Budget != null) log(Budget.Summary());
+            }
             if (!first && settings.DailyLog) log(DailyReadout.Format(_world, _names, day, _lastStepMs));
             _chronicle.PushDailySnapshots(_world, _names, Math.Max(1, day + 1));
         }
@@ -240,6 +252,8 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     void Start(World world)
     {
         EconomyApi.Attach(null, null);
+        Budget = WarOrchestrationLink.Find(WarOrchestrationLink.SystemsOf(world));
+        if (Budget != null) log("linked to War Orchestration: live caravans share its limit of real squads near you");
         try
         {
             _catalog = ItemCatalog.FromDatabase(data.Db);
@@ -262,6 +276,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                     return fa >= 0 && fb >= 0 && data.Relations.IsHostile(fa, fb);
                 },
             };
+            var noGo = new NoGoZones(data, _world);
+            _world.IsNoGo = (faction, place) => settings.NoGoZones && noGo.Contains(faction, place);
+            log(settings.NoGoZones ? "caravans keep out of the lands their own faction's traders avoid" : "caravans go anywhere they are not at war (no-go zones off)");
             _world.Roads = RoadBuilder.Build(data, _world);
 
             bool loaded = SupplySave.TryLoad(_world, _pendingSave, _captureOverflow, log);
@@ -269,6 +286,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             RefugeeStore.Pending = null;
             RefugeeStore.Started = true;
             if (_refugees.Flights.Count > 0) log($"refugees: {_refugees.Reapply(_world)} people back with their hosts after the load");
+            SupplySave.TryLoadProsperity(Towns, loaded ? ProsperityStore.Pending : null, log);
+            ProsperityStore.Pending = null;
+            ProsperityStore.Started = true;
             _pendingSave = null;
             _captureOverflow = false;
 
@@ -304,7 +324,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 if (!_bankingSaid) { _bankingSaid = true; log("linked to Cats and Banking: reading bank account summary for the Ledger"); }
                 EconomyApi.PublishBank(_banking.ReadSummary(world));
             }
-            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed, () => settings.Enabled && admin?.Off != true && !_failed);
+            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed, () => settings.Enabled && admin?.Off != true && !_failed, Towns);
             if (!_fiefdom.Bound && _fiefdom.Bind((w, _, place, item, units, price) => ReferenceEquals(w, world) ? FiefdomSale(place, item, units, price) : price))
                 log("linked to Fiefdom: what its caravan traders sell is priced by the town's stores and goes into them");
             _lastLiveMapTick = world.Tick;
@@ -317,7 +337,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 var templates = EngineCaravanSquads.ScanTemplates(data);
                 if (templates.CaravanCount > 0 || templates.SmugglerCount > 0 || templates.GuardCount > 0)
                     log($"custom caravan templates: {templates.CaravanCount} caravan, {templates.SmugglerCount} smuggler, {templates.GuardCount} guard ({CaravanTemplates.CaravanTag} FCS tag)");
-                _caravanSquads = new CaravanSquads(templates: templates) { Treasure = Treasure };
+                _caravanSquads = new CaravanSquads(templates: templates) { Treasure = Treasure, Budget = Budget };
                 _caravanHost = new EngineCaravanSquads(world, data, population, siteByNode);
                 _caravanSquads.Cfg.DefaultTemplate = CaravanTemplate();
                 log(_caravanSquads.Cfg.DefaultTemplate == CaravanRecord.Own

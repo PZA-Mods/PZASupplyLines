@@ -19,7 +19,6 @@ public sealed class SupplyLinesMod : IMod, IModDataPhase
 
     public const string Id = "pza.supplylines";
     public const string SystemName = "supply";
-    public const string MoonscriptId = "pza.moonscript";
 
     public void Initialize(ModContext context)
     {
@@ -31,13 +30,15 @@ public sealed class SupplyLinesMod : IMod, IModDataPhase
         context.AddSettings(settings);
         var refugees = new RefugeeStore();
         var treasure = new TreasureStore();
+        var prosperity = new ProsperityStore();
         var admin = new PzaSwitch();
         context.AddSystem("supply-admin", _ => { admin.Off = false; return admin; }, SystemAnchor.AfterPart(StandardParts.Trade));
-        context.AddSystem(SystemName, b => new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = refugees, TreasureStore = treasure },
+        context.AddSystem(SystemName, b => new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = refugees, TreasureStore = treasure, ProsperityStore = prosperity },
             SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddSystem(RefugeeSaveSystem.Name, _ => new RefugeeSaveSystem(refugees), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddSystem(TreasureSaveSystem.Name, _ => new TreasureSaveSystem(treasure), SystemAnchor.AfterPart(StandardParts.Trade));
-        context.AddDebugCommand("Supply Lines: readout (/supply)", _ => MoonscriptLink.Readout(8));
+        context.AddSystem(ProsperitySaveSystem.Name, _ => new ProsperitySaveSystem(prosperity), SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddDebugCommand("Supply Lines: readout (/supply)", _ => SupplyReadout.Readout(8));
         context.AddDebugCommand("Supply Lines: open / close ledger", _ => { SupplyLedgerWindow.Toggle(); return "ledger"; });
         context.AddDebugCommand("Supply Lines: teleport selected to nearest live caravan", ctx => TeleportToCaravan(ctx, preferLive: true));
         context.AddDebugCommand("Supply Lines: teleport selected to nearest caravan (any)", ctx => TeleportToCaravan(ctx, preferLive: false));
@@ -61,10 +62,6 @@ public sealed class SupplyLinesMod : IMod, IModDataPhase
             catch (Exception e) when (e is not OutOfMemoryException) { context.Log($"multiplayer: players can't reach Supply Lines on a server ({e.Message})"); }
         }
         else context.Log("multiplayer: this Meitou has no networked mod API; the ledger and admin commands are single player only");
-
-        // Optional Moonscript economy.read capability (declared optional in meitou.json)
-        object? moon = context.HasDependency(MoonscriptId) ? context.Dependency<object>(MoonscriptId) : null;
-        if (moon != null) MoonscriptLink.TryRegister(moon, context.Log);
     }
 
     static string TeleportToCaravan(DebugCommandContext ctx, bool preferLive)

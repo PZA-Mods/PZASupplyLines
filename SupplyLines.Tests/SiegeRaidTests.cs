@@ -62,7 +62,7 @@ public class SiegeRaidTests
         double lost = world.ApplyRaidShock(farm.Id, camp.Id, 0.30, Raiders.Faction);
         Assert.True(lost > 0);
         Assert.True(farm.RecoveryHours >= world.Cfg.RaidRecoveryHours);
-        Assert.True(camp.Stock[(int)Good.Grain] > campGrainBefore, "Raider camp should receive looted grain");
+        Assert.True(camp.Stock[(int)Good.Grain] > campGrainBefore, "Raider camp should receive looted grain (no roads: at once)");
         Assert.True(world.PriceMultiplier(farm, Good.Grain) > priceBefore, "Raid should spike food price at raided town");
         Assert.Contains(world.Events, e => e.Key == "town_raided" && e.Node == farm.Id && e.OtherNode == camp.Id);
 
@@ -87,9 +87,9 @@ public class SiegeRaidTests
             [new Dictionary<string, object> { ["Node"] = "town:frontier", ["Besieged"] = BesiegedFlag }];
 
         public static IReadOnlyList<IReadOnlyDictionary<string, object>> News(long sinceSeq) =>
-            EmitRaid && sinceSeq < 1
-                ? [new Dictionary<string, object> { ["Seq"] = 1L, ["Key"] = "raid", ["Node"] = "town:frontier", ["Faction"] = "Dust Bandits" }]
-                : [];
+            !EmitRaid ? [] : [.. new[] { ("raid", "Dust Bandits"), ("siege_begin", "Dust Bandits"), ("overrun", "") }
+                .Select((e, i) => new Dictionary<string, object> { ["Seq"] = i + 1L, ["Key"] = e.Item1, ["Node"] = "town:frontier", ["Faction"] = e.Item2 })
+                .Where(d => (long)d["Seq"] > sinceSeq)];
     }
 
     [Fact]
@@ -104,8 +104,10 @@ public class SiegeRaidTests
         world.Roads = roads;
 
         MockDustlifeShock.BesiegedFlag = true;
-        MockDustlifeShock.EmitRaid = true;
+        MockDustlifeShock.EmitRaid = false;
         var link = new DustlifeLink(() => typeof(MockDustlifeShock));
+        link.Sync(world);
+        MockDustlifeShock.EmitRaid = true;
 
         double stockBefore = frontier.Stock[(int)Good.Grain];
         link.Sync(world);

@@ -23,6 +23,9 @@ public sealed class SupplyWorld
     public ulong RngSeed { get; set; } = 0x505A_4153_5550_4C59UL;
     public double Hours { get; private set; }
     public Func<string, string, bool>? IsHostile { get; set; }
+    /// <summary>Whether a place (by id) lies in a land a faction's traders keep out of: the game's own <c>no-go zones</c>. A faction's own places are
+    /// never asked about, and loot parties and refugees go where they must.</summary>
+    public Func<string, string, bool>? IsNoGo { get; set; }
     /// <summary>0.13.0: told when a caravan leaves the roads, its cargo settled: true = it arrived (or got home), false = robbed or seized.</summary>
     public Action<SupplyWorld, Caravan, bool>? CaravanEnded { get; set; }
 
@@ -151,6 +154,7 @@ public sealed class SupplyWorld
         _events.Clear();
         _nextCaravanId = 1;
         _nextEventSeq = 1;
+        LootSent = LootHome = LootLost = LootLeft = 0;
         Hours = 0;
         foreach (var n in _nodes) SeedNode(n);
     }
@@ -471,7 +475,7 @@ public sealed class SupplyWorld
     }
 
     /// <summary>Applies a town/farm raid shock: removes up to <paramref name="lossFraction"/> of goods (food, materials, iron, arms,
-    /// contraband), transfers half to <paramref name="raiderNodeId"/> if present (overflow to Lost) and destroys the rest in Lost (C2 exact),
+    /// contraband), sends half home to <paramref name="raiderNodeId"/> if present, on the road (<see cref="SendLootHome"/>), and destroys the rest in Lost (C2 exact),
     /// triggers repair recovery, and emits <c>town_raided</c>. Returns total units lost from the raided node.</summary>
     public double ApplyRaidShock(string? nodeId, string? raiderNodeId = null, double? lossFraction = null, string? raiderFaction = null)
     {
@@ -485,6 +489,7 @@ public sealed class SupplyWorld
             ? Find(raiderNodeId) : null;
 
         double total = 0;
+        var loot = new double[Goods.Count];
         double allowed = AllowedFood(n);
         double foodFrac = allowed > 0 ? Math.Min(frac, Math.Max(0, allowed - FoodFloor(n)) / allowed) : frac;   // raids leave the floor (0.9.1)
         foreach (var g in Goods.All)
@@ -497,9 +502,8 @@ public sealed class SupplyWorld
             total += take;
             if (raider != null)
             {
-                double loot = take * 0.5;
-                DeliverCargo(raider, g, loot);
-                Lost[i] += take - loot;
+                loot[i] = take * Math.Clamp(Cfg.RaidLootShare, 0, 1);
+                Lost[i] += take - loot[i];
             }
             else
             {
@@ -511,8 +515,65 @@ public sealed class SupplyWorld
         {
             n.RecoveryHours = Math.Max(n.RecoveryHours, Cfg.RaidRecoveryHours);
             Emit("town_raided", n.Id, raider?.Id ?? "", raiderFaction ?? n.Holder.Faction, Good.Grain, total);
+            if (raider != null) SendLootHome(n, raider, string.IsNullOrEmpty(raiderFaction) ? raider.Holder.Faction : raiderFaction, loot);
         }
         return total;
+    }
+
+    /// <summary>0.14.0: raids whose loot set off, came home, was lost on the way, or was too little (or too many parties out) to carry.</summary>
+    public long LootSent, LootHome, LootLost, LootLeft;
+
+    /// <summary>The raiders' nearest place to <paramref name="target"/>, a lair only when they hold nothing else; null when they hold nothing.</summary>
+    public Node? RaiderHome(string? faction, Node target)
+    {
+        if (string.IsNullOrEmpty(faction)) return null;
+        Node? best = null;
+        double bestScore = double.PositiveInfinity;
+        foreach (var n in _nodes)
+        {
+            if (ReferenceEquals(n, target) || n.Holder.Fauna || n.IsPlayerBase || !string.Equals(n.Holder.Faction, faction, StringComparison.Ordinal)) continue;
+            double d = Distance(n, target) + (n.Kind == PlaceKind.Lair ? 1e9 : 0);
+            if (d < bestScore) { bestScore = d; best = n; }
+        }
+        return best;
+    }
+
+    static double Distance(Node a, Node b)
+    {
+        double dx = a.X - b.X, dz = a.Z - b.Z, d = Math.Sqrt(dx * dx + dz * dz);
+        return double.IsFinite(d) ? d : 1e8;
+    }
+
+    /// <summary>The loot leaves with the raiders: by road where they can pass, else straight across country. It is theirs only once they are
+    /// home. A world without roads moves nothing, so there it arrives at once (as before 0.14.0).</summary>
+    void SendLootHome(Node from, Node home, string faction, double[] loot)
+    {
+        double sum = 0;
+        int main = -1;
+        for (int i = 0; i < loot.Length; i++)
+        {
+            sum += loot[i];
+            if (loot[i] > 0 && (main < 0 || loot[i] > loot[main])) main = i;
+        }
+        if (main < 0) return;
+        if (Roads == null) { for (int i = 0; i < loot.Length; i++) DeliverCargo(home, (Good)i, loot[i]); return; }
+        int abroad = 0;
+        foreach (var c in _caravans) if (c.Loot) abroad++;
+        if (sum < Cfg.MinLoot || abroad >= Cfg.MaxLootParties)
+        {
+            for (int i = 0; i < loot.Length; i++) Lost[i] += loot[i];
+            LootLeft++;
+            return;
+        }
+        var path = Roads.FindPath(from.Id, home.Id, id => Find(id) is { } p && !Hostile(faction, p.Holder.Faction), Cfg, Cfg.MaxRouteCost)?.Path;
+        double amount = loot[main];
+        loot[main] = 0;
+        _caravans.Add(new Caravan
+        {
+            Id = _nextCaravanId++, Faction = faction, From = from.Id, To = home.Id, Good = (Good)main, Amount = amount, Extra = loot, Loot = true,
+            Escort = Cfg.LootEscort, Path = path is { Length: >= 2 } ? path : [from.Id, home.Id],
+        });
+        LootSent++;
     }
 
     /// <summary>Clears a lair's threat from nearby roads (design sections 3 and 11), immediately lowering road risk. Returns edges calmed.</summary>
@@ -701,7 +762,7 @@ public sealed class SupplyWorld
     public double InTransit(Good g)
     {
         double s = 0;
-        foreach (var c in _caravans) if (c.Good == g) s += c.Amount;
+        foreach (var c in _caravans) s += c.Carried(g);
         return s;
     }
 
@@ -745,7 +806,33 @@ public sealed class SupplyWorld
         double room = Math.Max(0, Cap(dest, g) - dest.Stock[i]);
         double kept = Math.Min(room, amount);
         dest.Stock[i] += kept;
+        dest.Arrived += kept;
         if (amount > kept) Lost[i] += amount - kept;
+    }
+
+    /// <summary>A caravan reached its place: its goods go in. Loot whose home fell to the raiders' enemies on the way is lost.</summary>
+    void Arrive(int index)
+    {
+        var c = _caravans[index];
+        var dest = Find(c.To);
+        bool home = !c.Loot || (dest != null && !Hostile(c.Faction, dest.Holder.Faction));
+        if (home) DeliverAll(dest, c); else DeliverAll(null, c);
+        if (c.Loot) { if (home) LootHome++; else LootLost++; }
+        Emit(!c.Loot ? "caravan_arrived" : home ? "loot_home" : "loot_lost", c.Loot ? c.To : c.From, c.Loot ? c.From : c.To, c.Faction, c.Good, c.Total);
+        RemoveCaravan(index, home);
+    }
+
+    /// <summary>Everything a caravan carries into <paramref name="dest"/>, or lost for good (null).</summary>
+    void DeliverAll(Node? dest, Caravan c)
+    {
+        DeliverCargo(dest, c.Good, c.Amount);
+        if (c.Extra != null) for (int i = 0; i < c.Extra.Length; i++) DeliverCargo(dest, (Good)i, c.Extra[i]);
+    }
+
+    void EmitRobbed(Caravan c, string at, string other)
+    {
+        if (c.Loot) LootLost++;
+        Emit(c.Loot ? "loot_lost" : "caravan_raided", at, c.Loot ? c.From : other, c.Faction, c.Good, c.Total);
     }
 
     public Caravan? FindCaravan(long id)
@@ -760,10 +847,7 @@ public sealed class SupplyWorld
         for (int i = 0; i < _caravans.Count; i++)
         {
             if (_caravans[i].Id != caravanId) continue;
-            var c = _caravans[i];
-            DeliverCargo(Find(c.To), c.Good, c.Amount);
-            Emit("caravan_arrived", c.From, c.To, c.Faction, c.Good, c.Amount);
-            RemoveCaravan(i, true);
+            Arrive(i);
             return true;
         }
         return false;
@@ -776,8 +860,8 @@ public sealed class SupplyWorld
         {
             if (_caravans[i].Id != caravanId) continue;
             var c = _caravans[i];
-            Lost[(int)c.Good] += c.Amount;
-            Emit("caravan_raided", c.CurrentFrom, c.CurrentTo, c.Faction, c.Good, c.Amount);
+            DeliverAll(null, c);
+            EmitRobbed(c, c.CurrentFrom, c.CurrentTo);
             RemoveCaravan(i, false);
             return true;
         }
@@ -796,6 +880,7 @@ public sealed class SupplyWorld
             if (c.External) continue;
             if (c.Path.Length < 2 || c.Hop < 0 || c.Hop >= c.Path.Length - 1)
             {
+                if (c.Loot) { Arrive(idx); continue; }
                 DeliverCargo(Find(c.To), c.Good, c.Amount);
                 RemoveCaravan(idx, true);
                 continue;
@@ -808,19 +893,19 @@ public sealed class SupplyWorld
             {
                 string u = c.Path[c.Hop], v = c.Path[c.Hop + 1];
                 var edge = Roads.FindEdge(u, v);
-                double edgeCost = edge != null ? edge.Cost : 1.0;
+                double edgeCost = edge != null ? edge.Cost : c.Loot && Find(u) is { } pu && Find(v) is { } pv ? Math.Max(1.0, Distance(pu, pv)) : 1.0;
 
                 // Raid roll once per edge (deterministic hash on seed, caravan, edge, day)
                 if (!c.RaidedThisEdge)
                 {
                     c.RaidedThisEdge = true;
-                    double risk = edge != null ? Roads.Risk(edge, Cfg) : 0;
+                    double risk = edge != null ? Roads.Risk(edge, Cfg) : c.Loot ? Cfg.LootOverlandRisk : 0;
                     double p = risk / (1.0 + Math.Max(0, c.Escort) / Math.Max(1e-6, Cfg.EscortScale));
                     if (p > 0 && HashUnit(RngSeed, (ulong)c.Id, (ulong)(edge?.Index ?? c.Hop), (ulong)day) < p)
                     {
                         var raiderNode = FindNearestRaiderNode(u, v, c.Faction);
-                        DeliverCargo(raiderNode, c.Good, c.Amount);
-                        Emit("caravan_raided", u, v, c.Faction, c.Good, c.Amount);
+                        DeliverAll(raiderNode, c);
+                        EmitRobbed(c, u, v);
                         RemoveCaravan(idx, false);
                         finished = true;
                         break;
@@ -842,6 +927,7 @@ public sealed class SupplyWorld
 
                     if (c.Hop >= c.Path.Length - 1)
                     {
+                        if (c.Loot) { Arrive(idx); finished = true; break; }
                         var dest = Find(c.To);
                         if (c.Smuggler && !c.Returning && dest != null && dest.Culture.ContrabandIllegal)
                         {
@@ -865,7 +951,7 @@ public sealed class SupplyWorld
                     }
 
                     // Turned back check at each hop: if destination became hostile or besieged, head back
-                    if (!c.Returning && Find(c.To) is { } d && (d.Besieged || Hostile(c.Faction, d.Holder.Faction)))
+                    if (!c.Returning && !c.Loot && Find(c.To) is { } d && (d.Besieged || Hostile(c.Faction, d.Holder.Faction) || NoGo(c.Faction, d)))
                     {
                         c.Returning = true;
                         var rev = new string[c.Hop + 1];
@@ -1111,8 +1197,10 @@ public sealed class SupplyWorld
     {
         var n = Find(nodeId);
         if (n == null || n.Besieged) return false;
-        return !Hostile(faction, n.Holder.Faction);
+        return !Hostile(faction, n.Holder.Faction) && !NoGo(faction, n);
     }
+
+    bool NoGo(string faction, Node n) => !string.Equals(faction, n.Holder.Faction, StringComparison.Ordinal) && (IsNoGo?.Invoke(faction, n.Id) ?? false);
 
     internal static double HashUnit(ulong seed, ulong a, ulong b, ulong c)
     {
@@ -1161,6 +1249,7 @@ public sealed class SupplyWorld
                 MixLong(c.Id); MixStr(c.Faction); MixStr(c.From); MixStr(c.To);
                 MixLong((long)c.Good); Mix(c.Amount); Mix(c.Escort);
                 MixLong(c.Hop); Mix(c.Progress); MixLong(c.Returning ? 1 : 0); MixLong(c.RaidedThisEdge ? 1 : 0);
+                if (c.Loot) { MixLong(2); if (c.Extra != null) foreach (double extra in c.Extra) Mix(extra); }
             }
         }
         return x;
@@ -1170,12 +1259,15 @@ public sealed class SupplyWorld
 
     // ---- save ----
 
-    const int Magic = 0x4C535A50, Version1 = 1, Version2 = 2, Version = 3, MaxNodes = 100_000, MaxSavedCaravans = 10_000, MaxPathLen = 256;
+    const int Magic = 0x4C535A50, Version1 = 1, Version2 = 2, Version3 = 3, Version = 4, MaxNodes = 100_000, MaxSavedCaravans = 10_000, MaxPathLen = 256;
 
     public void Write(Stream s)
     {
         using var w = new BinaryWriter(s, System.Text.Encoding.UTF8, leaveOpen: true);
-        w.Write(Magic); w.Write(Version); w.Write(_nodes.Count);
+        // version 4 adds the loot; without any on the road the section stays version 3, which an older Supply Lines still reads
+        bool loot = false;
+        foreach (var c in _caravans) loot |= c.Loot;
+        w.Write(Magic); w.Write(loot ? Version : Version3); w.Write(_nodes.Count);
         foreach (var n in _nodes)
         {
             w.Write(n.Id);
@@ -1202,6 +1294,11 @@ public sealed class SupplyWorld
             w.Write(c.RaidedThisEdge);
             w.Write(c.Path.Length);
             foreach (var p in c.Path) w.Write(p);
+            if (!loot) continue;
+            w.Write(c.Loot);
+            if (!c.Loot) continue;
+            w.Write(c.Packed);
+            for (int g = 0; g < Goods.Count; g++) w.Write(c.Extra?[g] ?? 0);
         }
         w.Write(MoneyOpening); w.Write(MoneyIn); w.Write(MoneyOut); w.Write(MoneySink);
     }
@@ -1222,8 +1319,8 @@ public sealed class SupplyWorld
             using var r = new BinaryReader(s, System.Text.Encoding.UTF8, leaveOpen: true);
             if (r.ReadInt32() != Magic) throw new InvalidDataException("not a Supply Lines section");
             int v = r.ReadInt32();
-            if (v is not (Version1 or Version2 or Version)) throw new InvalidDataException($"section version {v}");
-            hasMoney = v >= Version;
+            if (v is not (Version1 or Version2 or Version3 or Version)) throw new InvalidDataException($"section version {v}");
+            hasMoney = v >= Version3;
             int count = r.ReadInt32();
             if (count < 0 || count > MaxNodes) throw new InvalidDataException($"{count} places");
             for (int k = 0; k < count; k++)
@@ -1263,10 +1360,18 @@ public sealed class SupplyWorld
                         throw new InvalidDataException($"caravan path {plen} hop {hop}");
                     var path = new string[plen];
                     for (int k = 0; k < plen; k++) path[k] = r.ReadString();
+                    bool loot = v >= Version && r.ReadBoolean(), packed = loot && r.ReadBoolean();
+                    double[]? extra = null;
+                    if (loot)
+                    {
+                        extra = new double[Goods.Count];
+                        for (int g = 0; g < Goods.Count; g++) extra[g] = Amount(r.ReadDouble());
+                    }
                     savedCaravans.Add(new Caravan
                     {
                         Id = cid, Faction = fac, From = from, To = to, Good = (Good)gi, Amount = amt, Escort = esc,
                         Smuggler = smug, Path = path, Hop = hop, Progress = prog, Returning = ret, RaidedThisEdge = raided,
+                        Loot = loot, Extra = extra, Packed = packed,
                     });
                 }
             }
@@ -1287,7 +1392,7 @@ public sealed class SupplyWorld
         {
             double total = 0;
             foreach (var p in saved.Values) total += p.Stock[g];
-            foreach (var c in savedCaravans) if ((int)c.Good == g) total += c.Amount;
+            foreach (var c in savedCaravans) total += c.Carried((Good)g);
             double flow = 0; foreach (var a in ledgers) flow += a[g];
             double off = ledgers[0][g] + ledgers[1][g] + ledgers[2][g] - ledgers[3][g] - ledgers[4][g] - ledgers[5][g] - total;
             if (!(Math.Abs(off) / (1 + flow) <= 1e-6)) throw new InvalidDataException($"the ledger doesn't balance for {Goods.Key((Good)g)}");
@@ -1314,7 +1419,7 @@ public sealed class SupplyWorld
         foreach (var c in savedCaravans)
         {
             if (_byId.ContainsKey(c.From) && _byId.ContainsKey(c.To)) _caravans.Add(c);
-            else Lost[(int)c.Good] += c.Amount;
+            else DeliverAll(null, c);
         }
         foreach (var (id, p) in saved)
         {

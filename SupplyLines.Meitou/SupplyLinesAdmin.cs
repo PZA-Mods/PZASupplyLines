@@ -37,6 +37,7 @@ public sealed partial class SupplyLinesSystem
             ? $"{on}; no world yet"
             : $"{on}; {w.Nodes.Count} places, {w.Caravans.Count} caravans ({w.Caravans.Count(c => c.Smuggler)} smugglers), {w.Nodes.Count(n => n.Besieged)} besieged, " +
               $"{w.Nodes.Count(n => w.Shortage(n, "food") > 0.02)} short of food" + (_caravanSquads is { } live ? "; " + live.Summary() : "")
+              + "; towns: " + Towns.Summary() + (Budget is { } b ? "; " + b.Summary() : "")
               + (_fiefdom.Bound ? "; " + _fiefdom.Summary() : "");
     }
 
@@ -84,6 +85,9 @@ public sealed partial class SupplyLinesSystem
         RefugeeStore.Pending = null;
         Treasure.Reset();
         TreasureStore.Pending = null;
+        Towns.Reset();
+        ProsperityStore.Pending = null;
+        Budget?.ReleaseAll();
         _caravanSquads = null;
         _caravanHost = null;
         _failed = false;

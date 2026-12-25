@@ -3,14 +3,15 @@
 namespace PZA.SupplyLines.Meitou;
 
 /// <summary>
-/// Public API for other Meitou mods (Dustlife, Composer, TWR, Moonscript), read by reflection
+/// Public API for other Meitou mods (Dustlife, Composer, TWR), read by reflection
 /// (<c>Type.GetType("PZA.SupplyLines.Meitou.EconomyApi, SupplyLines.Meitou")</c>).
 /// <see cref="Version"/> only grows; <see cref="Generation"/> bumps on every new game or load.
 /// </summary>
 public static class EconomyApi
 {
-    /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>, (0.10.2) <see cref="Fed"/>. 4 (0.11.2): <see cref="FindNodeByName"/>, <see cref="AddTreasury"/>, <see cref="RecordEvent"/>.</summary>
-    public const int Version = 4;
+    /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>, (0.10.2) <see cref="Fed"/>. 4 (0.11.2): <see cref="FindNodeByName"/>, <see cref="AddTreasury"/>, <see cref="RecordEvent"/>.
+    /// 5 (0.14.0): <see cref="Prosperity"/>, <see cref="ProsperityScore"/>, both in <see cref="Nodes"/>; Loot and Total in <see cref="Caravans"/>; news keys loot_home, loot_lost.</summary>
+    public const int Version = 5;
     public const string CaravanTagPrefix = "pza.supply:";
 
     static SupplyWorld? s_world;
@@ -18,6 +19,7 @@ public static class EconomyApi
     static Game.ItemCatalog? s_catalog;
     static RuinRebuilder? s_rebuilder;
     static TownFed? s_fed;
+    static Prosperity? s_towns;
     static Func<bool>? s_enabled;
     static volatile string? s_bankSummary;
     static volatile TradeMapSnapshot? s_map;
@@ -42,6 +44,7 @@ public static class EconomyApi
         s_catalog = null;
         s_rebuilder = null;
         s_fed = null;
+        s_towns = null;
         s_enabled = null;
         s_bankSummary = null;
         s_map = null;
@@ -49,13 +52,14 @@ public static class EconomyApi
     }
 
     internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null,
-        RuinRebuilder? rebuilder = null, TownFed? fed = null, Func<bool>? isEnabled = null)
+        RuinRebuilder? rebuilder = null, TownFed? fed = null, Func<bool>? isEnabled = null, Prosperity? towns = null)
     {
         s_world = world;
         s_names = names;
         s_catalog = world == null ? null : catalog;
         s_rebuilder = world == null ? null : rebuilder;
         s_fed = world == null ? null : fed;
+        s_towns = world == null ? null : towns;
         s_enabled = world == null ? null : isEnabled;
         if (world == null) { s_map = null; s_bankSummary = null; }
     }
@@ -65,6 +69,21 @@ public static class EconomyApi
     {
         try { return s_fed?.Fed(node) ?? 1; }
         catch (Exception) { return 1; }
+    }
+
+    /// <summary>v5: how well a town is doing: "thriving", "steady", "struggling" or "failing"; "" for a place without people (or when off).
+    /// A read only: nothing in Supply Lines' economy depends on it. It changes over days, and not back and forth on a threshold.</summary>
+    public static string Prosperity(string? node)
+    {
+        try { return s_towns?.Of(node) is { } p ? PZA.SupplyLines.Prosperity.Name(p.Band) : ""; }
+        catch (Exception) { return ""; }
+    }
+
+    /// <summary>v5: the number behind <see cref="Prosperity"/>, 0 to 1; -1 when there is none.</summary>
+    public static double ProsperityScore(string? node)
+    {
+        try { return s_towns?.Of(node)?.Score ?? -1; }
+        catch (Exception) { return -1; }
     }
 
     /// <summary>
@@ -242,6 +261,8 @@ public static class EconomyApi
                     ["food"] = w.AllowedFood(n),
                     ["food.cap"] = 2.0 * w.FoodTarget(n),
                     ["Fed"] = s_fed?.Fed(n.Id) ?? 1.0,
+                    ["Prosperity"] = Prosperity(n.Id),
+                    ["ProsperityScore"] = ProsperityScore(n.Id),
                 };
                 foreach (var g in Goods.All)
                 {
@@ -277,6 +298,8 @@ public static class EconomyApi
                     ["Progress"] = c.Progress,
                     ["Escort"] = c.Escort,
                     ["Smuggler"] = c.Smuggler,
+                    ["Loot"] = c.Loot,
+                    ["Total"] = c.Total,
                     ["X"] = x,
                     ["Z"] = z,
                 });

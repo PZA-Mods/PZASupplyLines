@@ -20,6 +20,9 @@ public sealed class SupplySettings
     [Setting("Caravans belong to their town", Hint = "A caravan's people are of the faction that holds the town it left, so robbing a Holy Nation caravan angers the Holy Nation. Off: they are all Traders Guild, as before 0.13.5. Counts for caravans that come into sight from now on.")]
     public bool TownCaravans { get; set; } = true;
 
+    [Setting("Caravans keep out of no-go zones", Hint = "Caravans and smugglers stay out of the lands their own faction's traders avoid in Kenshi's data: no Western Hive in Okran's Pride. Off: they go anywhere they are not at war, as before 0.14.0.")]
+    public bool NoGoZones { get; set; } = true;
+
     [Setting("Smuggling & gate busts", Hint = "Swamp towns dispatch contraband smugglers to illegal high-markup cities, with garrison gate busts.")]
     public bool Smuggling { get; set; } = true;
 
@@ -34,6 +37,9 @@ public sealed class SupplySettings
 
     [Setting("Link to Dustlife", Hint = "Reads sieges and war raids from Dustlife so war disrupts production, road risk, and warehouses.")]
     public bool DustlifeLink { get; set; } = true;
+
+    [Setting("Raid loot travels home", Hint = "With Dustlife: raiders and conquerors take part of a place's stores, and half of that walks to their nearest place and is theirs only if they get there. Near you they are a real squad with the loot in their bags. Off: whatever a raid takes is gone, and conquests take nothing.")]
+    public bool RaidLoot { get; set; } = true;
 
     [Setting("Link to Fiefdom", Hint = "With Fiefdom installed: what your towns' caravan traders sell in a town is priced by how short that town is, goes into its stores, and is paid from its treasury. Needs Dynamic shop prices.")]
     public bool FiefdomLink { get; set; } = true;

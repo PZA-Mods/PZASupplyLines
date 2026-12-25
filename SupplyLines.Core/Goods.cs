@@ -94,6 +94,8 @@ public sealed class Node(string id, PlaceKind kind, Profile holder, Culture cult
     public double Treasury { get; set; }
     /// <summary>Layer 4: true when this place is a player-built outpost joined to the road network.</summary>
     public bool IsPlayerBase { get; set; }
+    /// <summary>0.14.0: goods carried in from other places since the world was built, in total (what <see cref="Prosperity"/> reads; not saved).</summary>
+    public double Arrived;
     /// <summary>Last game hour a famine event was emitted here (avoids per-step dictionary lookups).</summary>
     internal double LastFamineHour = double.NegativeInfinity;
 }
@@ -162,6 +164,13 @@ public sealed class SupplyConfig
     public double SiegeMaterialsMult = 1.5;                       // wall/gate materials wear multiplier while besieged
     public double RaidLossFrac = 0.20;                            // default fraction of stock raided/destroyed in a town raid
     public double MaxRaidLossFrac = 0.50;                         // hard cap on single-raid stock loss fraction
+
+    // 0.14.0: raid loot on its way home
+    public double RaidLootShare = 0.5;                            // of what a raid takes; the rest is destroyed
+    public double LootEscort = 3.0;                               // raiders guard their loot better than traders their packs
+    public double LootOverlandRisk = 0.04;                        // where no road leads home
+    public double MinLoot = 1.0;                                  // less than this is not worth carrying
+    public int MaxLootParties = 8;
 
     // Layer 4: money, treasuries, and player bases (design sections 5 and 10)
     public double BaseTreasuryPerPerson = 500.0;                  // target cats per resident/soldier

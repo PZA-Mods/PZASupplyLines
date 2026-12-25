@@ -1,4 +1,4 @@
-// PZA's Supply Lines: Layer 4 tests (town treasuries, wages, conserved trade money, save v3, player bases, Moonscript readout). Author: PZA. Licence: GPLv3 or later.
+// PZA's Supply Lines: Layer 4 tests (town treasuries, wages, conserved trade money, save v3, player bases, text readout). Author: PZA. Licence: GPLv3 or later.
 using PZA.SupplyLines;
 using PZA.SupplyLines.Meitou;
 using PZA.SupplyLines.Meitou.Game;
@@ -90,11 +90,11 @@ public class MoneyAndBaseTests
         foreach (var g in Goods.All)
             Assert.True(world.LedgerError(g) <= SupplyWorld.LedgerTolerance);
 
-        // Moonscript /supply readout works cleanly against attached EconomyApi
+        // The /supply readout works cleanly against attached EconomyApi
         EconomyApi.Attach(world, new Dictionary<string, string> { [hub.Id] = "The Hub", [outpost.Id] = "My Outpost" });
         try
         {
-            string line = MoonscriptLink.Readout(5);
+            string line = SupplyReadout.Readout(5);
             Assert.Contains("2 places", line);
             Assert.Equal(outpost.Treasury, EconomyApi.Treasury(outpost.Id), 6);
             Assert.Equal(1.0, EconomyApi.ShopPurseMultiplier(outpost.Id), 6);
