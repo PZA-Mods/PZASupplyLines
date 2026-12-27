@@ -11,8 +11,9 @@ public static class EconomyApi
 {
     /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>, (0.10.2) <see cref="Fed"/>. 4 (0.11.2): <see cref="FindNodeByName"/>, <see cref="AddTreasury"/>, <see cref="RecordEvent"/>.
     /// 5 (0.14.0): <see cref="Prosperity"/>, <see cref="ProsperityScore"/>, both in <see cref="Nodes"/>; Loot and Total in <see cref="Caravans"/>; news keys loot_home, loot_lost.
-    /// 6 (0.15.0): <see cref="TownPrice"/>.</summary>
-    public const int Version = 6;
+    /// 6 (0.15.0): <see cref="TownPrice"/>.
+    /// 7 (0.15.3): Place, OtherPlace and FactionName in <see cref="News"/>.</summary>
+    public const int Version = 7;
     public const string CaravanTagPrefix = "pza.supply:";
 
     static SupplyWorld? s_world;
@@ -22,6 +23,7 @@ public static class EconomyApi
     static TownFed? s_fed;
     static Prosperity? s_towns;
     static Func<bool>? s_enabled;
+    static Func<string, string?>? s_factionName;
     static volatile string? s_bankSummary;
     static volatile TradeMapSnapshot? s_map;
     static long s_generation;
@@ -47,13 +49,15 @@ public static class EconomyApi
         s_fed = null;
         s_towns = null;
         s_enabled = null;
+        s_factionName = null;
         s_bankSummary = null;
         s_map = null;
         return ++s_generation;
     }
 
     internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null,
-        RuinRebuilder? rebuilder = null, TownFed? fed = null, Func<bool>? isEnabled = null, Prosperity? towns = null)
+        RuinRebuilder? rebuilder = null, TownFed? fed = null, Func<bool>? isEnabled = null, Prosperity? towns = null,
+        Func<string, string?>? factionName = null)
     {
         s_world = world;
         s_names = names;
@@ -62,6 +66,7 @@ public static class EconomyApi
         s_fed = world == null ? null : fed;
         s_towns = world == null ? null : towns;
         s_enabled = world == null ? null : isEnabled;
+        s_factionName = world == null ? null : factionName;
         if (world == null) { s_map = null; s_bankSummary = null; }
     }
 
@@ -331,6 +336,7 @@ public static class EconomyApi
         if (s_world is not { } w) return [];
         try
         {
+            string PlaceName(string id) => id.Length > 0 && s_names is { } names && names.TryGetValue(id, out var label) ? label : id;
             var list = new List<IReadOnlyDictionary<string, object>>();
             foreach (var e in w.Events)
             {
@@ -342,8 +348,11 @@ public static class EconomyApi
                     ["Hours"] = e.Hours,
                     ["Key"] = e.Key,
                     ["Node"] = e.Node,
+                    ["Place"] = PlaceName(e.Node),
                     ["OtherNode"] = e.OtherNode,
+                    ["OtherPlace"] = PlaceName(e.OtherNode),
                     ["Faction"] = e.Faction,
+                    ["FactionName"] = e.Faction.Length == 0 ? "" : s_factionName?.Invoke(e.Faction) ?? "",
                     ["Good"] = e.GoodKey,
                     ["Amount"] = e.Amount,
                 });

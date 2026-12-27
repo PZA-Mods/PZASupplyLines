@@ -1,9 +1,11 @@
 // PZA's Supply Lines: tests for DustlifeLink, ComposerLink, WastelandLink, and CaravanSquads handover. Author: PZA. Licence: GPLv3 or later.
 using System.Numerics;
+using PZA.SupplyLines.Meitou;
 using PZA.SupplyLines.Meitou.Game;
 
 namespace PZA.SupplyLines.Tests;
 
+[Collection("EconomyApi")]
 public class InteropAndSquadTests
 {
     static class FakeDustlifeApi
@@ -39,10 +41,12 @@ public class InteropAndSquadTests
     {
         public const int Version = 4;
         public static List<(string Node, string Kind, string Source)> Received = [];
+        public static List<string> Factions = [];
 
         public static bool ReportAtNode(string node, string kind, string faction, string text, int weight, string source)
         {
             Received.Add((node, kind, source));
+            Factions.Add(faction);
             return true;
         }
     }
@@ -94,8 +98,65 @@ public class InteropAndSquadTests
         Assert.True(link.Bound);
         Assert.True(a.Besieged);
         Assert.False(b.Besieged);
-        Assert.Equal(1, edge.HostileBandsNear);
+        Assert.Equal(2, edge.HostileBandsNear);                            // the siege itself, and the raid
         Assert.Equal(1, link.WarEventsRead);
+    }
+
+    /// <summary>0.15.3: the rows are Dustlife 0.12.1's own (DustlifeApi.Row, Warfare's keys "march" and "siege_begin"). A siege keeps the roads by
+    /// the town dangerous until it ends; before, our key was "siege_began", which Dustlife never sends, and the danger was gone in the same hour.</summary>
+    [Fact]
+    public void A_real_Dustlife_siege_makes_the_roads_dangerous_until_it_ends()
+    {
+        static Dictionary<string, object> Row(long seq, string key) => new()
+        {
+            ["Seq"] = seq, ["Generation"] = 7L, ["Hours"] = 24.0 * seq, ["Key"] = key, ["Text"] = "The Shek laid siege to Stack (The Holy Nation).", ["Importance"] = 2,
+            ["Faction"] = SupplyLore.Shek, ["Other"] = SupplyLore.HolyNation, ["Town"] = "a", ["Node"] = "town:a", ["Place"] = "Stack", ["X"] = 0.0, ["Z"] = 0.0,
+        };
+        static Dictionary<string, object> Place(bool besieged) => new() { ["Town"] = "a", ["Node"] = "town:a", ["Name"] = "Stack", ["Besieged"] = besieged };
+        var hn = SupplyLore.ProfileOf(SupplyLore.HolyNation, false);
+        Node N(string id) => new(id, PlaceKind.Base, hn, ItemCatalog.DefaultCulture) { Residents = 20 };
+        var w = new SupplyWorld([N("town:a"), N("town:b"), N("town:c")]) { Roads = new RoadGraph() };
+        var near = w.Roads.Add("town:a", "town:b", 6000, baseHazard: 0.02);
+        var far = w.Roads.Add("town:b", "town:c", 6000, baseHazard: 0.02);
+        FakeDustlifeApi.Active = true;
+        FakeDustlifeApi.Generation = 7;
+        FakeDustlifeApi.PlaceRows = [Place(true)];
+        FakeDustlifeApi.NewsRows = [Row(1, "siege_begin")];
+        var link = new DustlifeLink(() => typeof(FakeDustlifeApi));
+        link.Sync(w);
+        Assert.Equal((2, 1), (near.HostileBandsNear, link.WarEventsRead));
+        for (int h = 0; h < 48; h++) link.Sync(w);
+        Assert.True(w.Roads.Risk(near, w.Cfg) >= TradeMapSnapshot.HighRiskThreshold, "the siege is still on");
+        Assert.Equal(0, far.HostileBandsNear);
+
+        FakeDustlifeApi.PlaceRows = [Place(false)];
+        FakeDustlifeApi.NewsRows = [Row(1, "siege_begin"), Row(2, "siege_end")];
+        for (int h = 0; h < 3; h++) link.Sync(w);
+        Assert.Equal(0, near.HostileBandsNear);
+    }
+
+    [Fact]
+    public void News_names_places_and_factions_and_TWR_gets_the_faction_name()
+    {
+        string? Name(string id) => id == SupplyLore.HolyNation ? "The Holy Nation" : null;
+        var names = new Dictionary<string, string> { ["town:a"] = "Stack" };
+        SupplyEvent[] events = [new(1, 10, "famine", "town:a", "", SupplyLore.HolyNation, "food.grain", 5), new(2, 10, "famine", "town:a", "", "fauna:beak", "food.grain", 5)];
+        FakeWastelandApi.Received.Clear();
+        FakeWastelandApi.Factions.Clear();
+        new WastelandLink(() => typeof(FakeWastelandApi)).Forward(events, names, Name);
+        Assert.Equal(["The Holy Nation", ""], FakeWastelandApi.Factions);
+
+        var a = new Node("town:a", PlaceKind.Base, SupplyLore.ProfileOf(SupplyLore.HolyNation, false), ItemCatalog.DefaultCulture) { Residents = 20 };
+        var w = new SupplyWorld([a]);
+        w.SetBesieged("town:a", true);
+        EconomyApi.Attach(w, names, factionName: Name);
+        try
+        {
+            var row = Assert.Single(EconomyApi.News());
+            Assert.Equal(("siege_began", "Stack", "", SupplyLore.HolyNation, "The Holy Nation"),
+                ((string)row["Key"], (string)row["Place"], (string)row["OtherPlace"], (string)row["Faction"], (string)row["FactionName"]));
+        }
+        finally { EconomyApi.Attach(null, null); }
     }
 
     [Fact]

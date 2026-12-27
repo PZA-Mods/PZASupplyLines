@@ -83,6 +83,11 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
             {
                 foreach (var e in roads.Edges)
                     if (e.HostileBandsNear > 0) e.HostileBandsNear--;
+                // 0.15.3: besiegers stay, so the roads by a besieged town stay dangerous until the siege ends (the decay took it away at once)
+                foreach (var n in world.Nodes)
+                    if (n.Besieged)
+                        foreach (var e in roads.Neighbors(n.Id))
+                            if (e.HostileBandsNear < 1) e.HostileBandsNear = 1;
             }
 
             if (_news?.Invoke(null, [_lastSeq]) is IReadOnlyList<IReadOnlyDictionary<string, object>> news)
@@ -92,7 +97,7 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
                     if (ev.TryGetValue("Seq", out var sv) && sv is long seq && seq > _lastSeq) _lastSeq = seq;
                     string key = ev.TryGetValue("Key", out var kv) ? kv?.ToString() ?? "" : "";
                     FollowAttack(world, key, ev, old, lootTravels);
-                    if (key is not ("march" or "raid" or "siege" or "siege_began")) continue;
+                    if (key is not ("march" or "raid" or "siege_begin")) continue;     // Dustlife's own keys; "siege_began" is ours
                     if (!ev.TryGetValue("Node", out var nv) || nv is not string nodeId || nodeId.Length == 0) continue;
                     if (world.Roads is { } r)
                     {

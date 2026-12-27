@@ -226,6 +226,13 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         if (_impacts.Bound && !_impactsSaid) { _impactsSaid = true; log("linked to The Wasteland Remembers: town thefts and townsfolk read"); }
     }
 
+    /// <summary>A faction's name as the game shows it, from its record id; null when the game has no such faction (fauna, an old save).</summary>
+    string? FactionName(string id)
+    {
+        int i = data.FactionIndex(id);
+        return i >= 0 && i < data.Factions.Count ? data.Factions[i].Name : null;
+    }
+
     void ForwardNews()
     {
         if (_world == null || _world.Events.Count == 0) return;
@@ -245,7 +252,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         }
         if (settings.WastelandNews)
         {
-            _twr.Forward(fresh, _names);
+            _twr.Forward(fresh, _names, FactionName);
             if (_twr.Bound && !_twrSaid) { _twrSaid = true; log("linked to The Wasteland Remembers: supply news forwarded"); }
         }
     }
@@ -329,7 +336,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 if (!_bankingSaid) { _bankingSaid = true; log("linked to Cats and Banking: reading bank account summary for the Ledger"); }
                 EconomyApi.PublishBank(_banking.ReadSummary(world));
             }
-            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed, () => settings.Enabled && admin?.Off != true && !_failed, Towns);
+            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed, () => settings.Enabled && admin?.Off != true && !_failed, Towns, FactionName);
             if (!_fiefdom.Bound && _fiefdom.Bind((w, _, place, item, units, price) => ReferenceEquals(w, world) ? FiefdomSale(place, item, units, price) : price))
                 log("linked to Fiefdom: what its caravan traders sell is priced by the town's stores and goes into them");
             _lastLiveMapTick = world.Tick;

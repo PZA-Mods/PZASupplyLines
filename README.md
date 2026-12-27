@@ -2,6 +2,12 @@
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/V1V52D7I3O)
 
+> **Version 0.15.3 (2026-12-27, on the Workshop as a beta; not proven in play): the links to other mods say the same words.**
+> - **Sieges make the roads dangerous.** With Dustlife, the roads next to a besieged town now stay dangerous until the siege ends. Before, Supply Lines listened for `siege_began`, a key Dustlife never sends (it is `siege_begin`), and the danger it added by itself was gone within the hour.
+> - The Wasteland Remembers gets a faction's name, as its guide asks, not its record id (empty when the game has no such faction).
+> - `EconomyApi` v7: `News` rows also have `Place`, `OtherPlace` and `FactionName`. The old fields are unchanged.
+> - `supply dump <name>` for headless test runs.
+>
 > **Version 0.15.2 (2026-12-27, on the Workshop as a beta; not proven in play): isolated towns no longer run short of food for no reason** (reported by a player on the Workshop).
 > - **Suppliers a caravan can reach.** A town restocks only 40% of its food itself when a farm or market town of its faction supplies it. That supplier was picked by straight-line distance, so on Kenshi's own map 30 of 64 such towns waited for food no caravan could bring. Now a road route must exist; a town without one restocks all of its food itself.
 > - **Shopkeepers from the faction count.** Mongrel, Squin, Bad Teeth, Flotsam Village and Grayflayer Village were read as having no food shop, because their shopkeepers come from their faction's residents, not the town's own list.
@@ -137,6 +143,7 @@ Type `supply` in the game's console (Meitou 0.25.0 or later).
 | `supply stock <place>` | admin | a place's stores, good by good |
 | `supply treasure [now\|go\|give]` | admin | the rich caravan's state; `now` plans one, `go` sends it off, `give` puts its route in your bag |
 | `supply squads` | admin | the live caravan squads: each member's order, task and whether they fight |
+| `supply dump <name>` | admin | for headless test runs with their own data folder only: adds one JSON line (places, routes, caravans, events) to `<MEITOU_DATA_DIR>/supply-dump/<name>.jsonl` |
 
 **Who is an admin.** Single player, or the server's own console. In a multiplayer game (Meitou 0.27.1 nightlies), a player whose identity
 is a line of `multiplayer/pza-admins.txt` in the server's data folder (`%LOCALAPPDATA%\Meitou` on Windows); the server's `players` list

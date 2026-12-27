@@ -53,7 +53,8 @@ public sealed class WastelandLink(Func<Type?>? find = null)
         _ => null,
     };
 
-    public int Forward(IReadOnlyList<SupplyEvent> events, IReadOnlyDictionary<string, string> names)
+    /// <param name="factionName">A faction record id to the name the game shows, or null: TWR takes a faction's name or empty (0.15.3; ids before).</param>
+    public int Forward(IReadOnlyList<SupplyEvent> events, IReadOnlyDictionary<string, string> names, Func<string, string?>? factionName = null)
     {
         int sent = 0, tried = 0;
         foreach (var e in events)
@@ -67,12 +68,13 @@ public sealed class WastelandLink(Func<Type?>? find = null)
             string name = names.TryGetValue(e.Node, out var label) && label.Length > 0 ? label : e.Node;
             string? other = string.IsNullOrEmpty(e.OtherNode) ? null
                 : names.TryGetValue(e.OtherNode, out var ol) && ol.Length > 0 ? ol : e.OtherNode;
+            string faction = string.IsNullOrEmpty(e.Faction) ? "" : factionName?.Invoke(e.Faction) ?? "";
             string text = Strings.NewsLine(e.Key, name, e.GoodKey, e.Amount, other);
             try
             {
                 bool ok = _atNode != null
-                    ? (bool)_atNode.Invoke(null, [e.Node, kind, e.Faction, text, weight, Source])!
-                    : (bool)_byName!.Invoke(null, [kind, name, e.Faction, text, weight, Source])!;
+                    ? (bool)_atNode.Invoke(null, [e.Node, kind, faction, text, weight, Source])!
+                    : (bool)_byName!.Invoke(null, [kind, name, faction, text, weight, Source])!;
                 if (ok) { Sent++; sent++; }
                 else Refused++;
             }

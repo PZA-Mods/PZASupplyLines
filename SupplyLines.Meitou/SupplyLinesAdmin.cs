@@ -6,7 +6,7 @@ namespace PZA.SupplyLines.Meitou;
 
 public sealed partial class SupplyLinesSystem
 {
-    public static readonly string[] AdminSubcommands = ["on", "off", "reset", "reload", "ledger", "stock", "treasure", "squads"];
+    public static readonly string[] AdminSubcommands = ["on", "off", "reset", "reload", "ledger", "stock", "treasure", "squads", "dump"];
 
     static readonly WeakReference<SupplyLinesSystem?> s_local = new(null);
     static long s_localTick = long.MinValue / 2;
@@ -27,7 +27,7 @@ public sealed partial class SupplyLinesSystem
         s_localTick = world.Tick;
         LedgerPublisher.SwitchedOff = admin?.Off == true;
         for (int i = 0; i < commands.Count; i++)
-            if (commands[i] is PzaAdminCommand c) PzaAdmin.Handle(world, c, log, Admin);
+            if (commands[i] is PzaAdminCommand c) PzaAdmin.Handle(world, c, log, words => words[0].Equals("dump", StringComparison.OrdinalIgnoreCase) ? Dump(world, words) : Admin(words));
     }
 
     internal string Status()
@@ -68,6 +68,11 @@ public sealed partial class SupplyLinesSystem
             _ => "no such subcommand",
         };
     }
+
+    /// <summary>For headless test runs: the state as one JSON line (<see cref="StateDump"/>).</summary>
+    string Dump(World world, string[] words) =>
+        _world is not { } w ? "no world yet"
+            : StateDump.Append(w, NameOf, id => _townFed.Fed(id), world.GameHours, world.Tick, Environment.GetEnvironmentVariable("MEITOU_DATA_DIR"), words.Length == 2 ? words[1] : "");
 
     string Reset(bool yes)
     {
