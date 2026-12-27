@@ -10,8 +10,9 @@ namespace PZA.SupplyLines.Meitou;
 public static class EconomyApi
 {
     /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>, (0.10.2) <see cref="Fed"/>. 4 (0.11.2): <see cref="FindNodeByName"/>, <see cref="AddTreasury"/>, <see cref="RecordEvent"/>.
-    /// 5 (0.14.0): <see cref="Prosperity"/>, <see cref="ProsperityScore"/>, both in <see cref="Nodes"/>; Loot and Total in <see cref="Caravans"/>; news keys loot_home, loot_lost.</summary>
-    public const int Version = 5;
+    /// 5 (0.14.0): <see cref="Prosperity"/>, <see cref="ProsperityScore"/>, both in <see cref="Nodes"/>; Loot and Total in <see cref="Caravans"/>; news keys loot_home, loot_lost.
+    /// 6 (0.15.0): <see cref="TownPrice"/>.</summary>
+    public const int Version = 6;
     public const string CaravanTagPrefix = "pza.supply:";
 
     static SupplyWorld? s_world;
@@ -163,6 +164,22 @@ public static class EconomyApi
         if (s_world is not { } w || w.Find(node) is not { } n || string.IsNullOrEmpty(good)) return 0;
         try { return w.Shortage(n, good.ToLowerInvariant()); }
         catch (Exception) { return 0; }
+    }
+
+    /// <summary>0.15.0: what the town's own culture pays for a good against the normal price (1 = normal), as caravans weigh it. The game
+    /// already puts each item's own factor on the shop price; <see cref="PriceMultiplier"/> is the shortage part.</summary>
+    public static double TownPrice(string? node, string? good) =>
+        s_world is { } w && w.Find(node) is { } n && Goods.TryParse(good, out var g) ? w.TownPrice(n, g) : 1;
+
+    /// <summary>0.15.0: for the ledger: each culture with prices of its own, its living towns, and those prices.</summary>
+    internal static List<(List<string> Towns, IReadOnlyList<(string Item, double Factor)> Prices)> PriceGroups()
+    {
+        if (s_world is not { } w) return [];
+        var names = s_names;
+        return [.. w.Nodes.Where(n => n.Culture.PriceList.Count > 0 && !n.Holder.Fauna && PZA.SupplyLines.Prosperity.Counts(n))
+            .GroupBy(n => n.Culture.Id, StringComparer.Ordinal)
+            .Select(g => (g.OrderByDescending(n => n.Residents).ThenBy(n => n.Id, StringComparer.Ordinal)
+                .Select(n => names != null && names.TryGetValue(n.Id, out var l) ? l : n.Id).Distinct().ToList(), g.First().Culture.PriceList))];
     }
 
     public static double PriceMultiplier(string? node, string? good)

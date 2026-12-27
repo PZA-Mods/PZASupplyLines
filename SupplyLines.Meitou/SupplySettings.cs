@@ -23,6 +23,9 @@ public sealed class SupplySettings
     [Setting("Caravans keep out of no-go zones", Hint = "Caravans and smugglers stay out of the lands their own faction's traders avoid in Kenshi's data: no Western Hive in Okran's Pride. Off: they go anywhere they are not at war, as before 0.14.0.")]
     public bool NoGoZones { get; set; } = true;
 
+    [Setting("Caravans follow town prices", Hint = "Caravans also weigh what each people pays for a good, from Kenshi's own trade prices or any mod that changes them, and buyers pay it. Food still goes to towns short of it first. Off: only shortages count, as before 0.15.0.")]
+    public bool TownPrices { get; set; } = true;
+
     [Setting("Smuggling & gate busts", Hint = "Swamp towns dispatch contraband smugglers to illegal high-markup cities, with garrison gate busts.")]
     public bool Smuggling { get; set; } = true;
 

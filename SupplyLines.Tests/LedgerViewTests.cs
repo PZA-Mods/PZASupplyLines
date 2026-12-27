@@ -20,7 +20,7 @@ public class LedgerViewTests
     [Fact]
     public void RoundTripsEveryList()
     {
-        var v = new LedgerView("Places: 3", ["a: food 10% short"], [], ["x", "y"], ["Day 1: news"], ["Ruin — 2 left"]);
+        var v = new LedgerView("Places: 3", ["a: food 10% short"], [], ["x", "y"], ["Day 1: news"], ["Ruin — 2 left"], ["Pays more: Bread 1.5x"]);
         var back = Trip(v);
         Assert.Equal(v.Header, back.Header);
         Assert.Equal(v.Shortages, back.Shortages);
@@ -28,13 +28,14 @@ public class LedgerViewTests
         Assert.Equal(v.Treasuries, back.Treasuries);
         Assert.Equal(v.News, back.News);
         Assert.Equal(v.Ruins, back.Ruins);
+        Assert.Equal(v.Prices, back.Prices);
     }
 
     [Fact]
     public void LongListsAndLinesAreCut()
     {
         var many = Enumerable.Range(0, 100).Select(i => $"caravan {i}").ToList();
-        var back = Trip(new LedgerView("h", [new string('a', 299) + "\U0001F600"], many, [], [], []));
+        var back = Trip(new LedgerView("h", [new string('a', 299) + "\U0001F600"], many, [], [], [], []));
         Assert.Equal(LedgerView.MaxLines, back.Caravans.Count);
         Assert.Equal("... and 41 more", back.Caravans[^1]);
         Assert.Equal(299, back.Shortages[0].Length);       // never half a surrogate pair

@@ -39,6 +39,7 @@ public sealed class SupplyWorld
     const int MaxEvents = 300;
     const int MaxDispatchesPerStep = 8;
     const int MaxPathChecksPerStep = 48;
+    const double HungryFirst = 1000;                               // above any price ratio
     const double FamineShortageThreshold = 0.85;
     const double FamineCooldownHours = 72.0;
 
@@ -131,6 +132,13 @@ public sealed class SupplyWorld
         if (cap < 2) return 1;
         return (g == Good.Contraband ? Cfg.Contraband : Cfg.Ordinary).M(n.Stock[(int)g] / (0.5 * cap));
     }
+
+    /// <summary>0.15.0: what the town's culture pays for the good against the normal price, held to the config's bounds; 1 with town prices off.
+    /// Not part of <see cref="PriceMultiplier"/>: the game already puts it on the shop price.</summary>
+    public double TownPrice(Node n, Good g) => Cfg.TownPrices ? Math.Clamp(n.Culture.Price(g), Cfg.TownPriceMin, Cfg.TownPriceMax) : 1;
+
+    /// <summary>Trips sent only because the buyer's culture pays well or the seller's sells cheaply (0.15.0, counted so it shows it fires).</summary>
+    public long PriceTrips { get; private set; }
 
     /// <summary>How short a place is of a good: 0 at or over normal stock, 1 when empty ("food" = the allowed lines together).</summary>
     public double Shortage(Node n, string key)
@@ -643,7 +651,7 @@ public sealed class SupplyWorld
     {
         if (seller == null || buyer == null || seller == buyer || !(amount > 0) || !double.IsFinite(amount)) return;
         if (string.Equals(seller.Holder.Bloc, buyer.Holder.Bloc, StringComparison.Ordinal)) return;
-        double gross = amount * Cfg.CaravanUnitValue * PriceMultiplier(buyer, g);
+        double gross = amount * Cfg.CaravanUnitValue * PriceMultiplier(buyer, g) * TownPrice(buyer, g);
         if (!(gross > 0) || !double.IsFinite(gross)) return;
         double paid = Math.Min(buyer.Treasury, gross);
         if (!(paid > 0)) return;
@@ -1049,7 +1057,7 @@ public sealed class SupplyWorld
                 Node? bestDest = null;
                 string[]? bestPath = null;
                 double bestScore = 0;
-                bool isBlocDispatch = false;
+                bool isBlocDispatch = false, priceLed = false;
 
                 if (surplusBloc >= 1.0 && !string.IsNullOrEmpty(u.Holder.Bloc))
                 {
@@ -1081,10 +1089,11 @@ public sealed class SupplyWorld
                     }
                 }
 
-                // 2. Peaceful trade (non-hostile, price gap >= 1.25x, destination culture allows g)
+                // 2. Peaceful trade (non-hostile, price gap >= 1.25x, destination culture allows g). 0.15.0: the gap counts what each culture
+                // pays too. Food goes to the towns short of it first, in the old order; only then to one that just pays well.
                 if (bestDest == null && surplusTrade >= 1.0 && pathChecks < MaxPathChecksPerStep)
                 {
-                    double priceU = PriceMultiplier(u, g);
+                    double priceU = PriceMultiplier(u, g), townU = TownPrice(u, g);
                     foreach (var v in _nodes)
                     {
                         if (pathChecks >= MaxPathChecksPerStep) break;
@@ -1098,12 +1107,16 @@ public sealed class SupplyWorld
                         double room = capV - v.Stock[(int)g];
                         if (capV < 2 || room < 1.0) continue;
 
-                        double ratio = PriceMultiplier(v, g) / Math.Max(0.01, priceU);
-                        if (ratio < Cfg.TradePriceGap || ratio <= bestScore) continue;
+                        double need = PriceMultiplier(v, g) / Math.Max(0.01, priceU);
+                        double ratio = need * TownPrice(v, g) / Math.Max(0.01, townU);
+                        bool isShort = need >= Cfg.TradePriceGap;
+                        if (!isShort && ratio < Cfg.TradePriceGap) continue;
+                        if (isShort && Goods.IsFood(g)) ratio = HungryFirst + need;
+                        if (ratio <= bestScore) continue;
 
                         pathChecks++;
                         var route = Roads.FindPath(u.Id, v.Id, id => CanPass(id, u.Holder.Faction), Cfg, Cfg.MaxRouteCost);
-                        if (route is { } r) { bestDest = v; bestPath = r.Path; bestScore = ratio; }
+                        if (route is { } r) { bestDest = v; bestPath = r.Path; bestScore = ratio; priceLed = !isShort; }
                     }
                 }
 
@@ -1131,6 +1144,7 @@ public sealed class SupplyWorld
                             Progress = 0,
                         });
                         dispatched++;
+                        if (priceLed) PriceTrips++;
                     }
                 }
             }

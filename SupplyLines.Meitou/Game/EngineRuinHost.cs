@@ -10,11 +10,12 @@ namespace PZA.SupplyLines.Meitou.Game;
 /// Implements <see cref="IRuinHost"/> against Meitou's live <see cref="BuildingRegistry"/>: finds destroyed/ruined
 /// <see cref="BuildSite"/>s belonging to a town and repairs them in place (restoring town shells without FCS).
 /// </summary>
-public sealed class EngineRuinHost(World world, PopulationData data) : IRuinHost
+public sealed class EngineRuinHost(World world, PopulationData data, Action<string>? log = null) : IRuinHost
 {
     readonly Dictionary<string, string> _nodeToTownRecord = BuildNodeTownMap(data);
     MethodInfo? _restoreShell;
     bool _restoreChecked;
+    bool _restoreFaultLogged;
 
     static Dictionary<string, string> BuildNodeTownMap(PopulationData data)
     {
@@ -66,7 +67,14 @@ public sealed class EngineRuinHost(World world, PopulationData data) : IRuinHost
                     _restoreShell?.Invoke(world.Fixtures, [world, s]);
                 }
             }
-            catch (Exception) { }
+            catch (Exception ex)
+            {
+                if (!_restoreFaultLogged)
+                {
+                    _restoreFaultLogged = true;
+                    log?.Invoke("SupplyLines EngineRuinHost.RestoreTownShell failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
+            }
             return true;
         }
         return false;

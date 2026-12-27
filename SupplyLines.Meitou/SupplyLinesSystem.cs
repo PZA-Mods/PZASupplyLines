@@ -114,6 +114,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         }
 
         _world.Cfg.MaxSmugglers = settings.Smuggling ? 12 : 0;
+        _world.Cfg.TownPrices = settings.TownPrices;
 
         long t0 = Stopwatch.GetTimestamp();
         for (int i = 0; i < steps; i++) _world.Step(1.0);
@@ -280,6 +281,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _world.IsNoGo = (faction, place) => settings.NoGoZones && noGo.Contains(faction, place);
             log(settings.NoGoZones ? "caravans keep out of the lands their own faction's traders avoid" : "caravans go anywhere they are not at war (no-go zones off)");
             _world.Roads = RoadBuilder.Build(data, _world);
+            log(settings.TownPrices
+                ? $"caravans follow town prices: {_world.Nodes.Count(n => n.Culture.PriceList.Count > 0)} of {_world.Nodes.Count} places have their own"
+                : "caravans follow shortages only (town prices off)");
 
             bool loaded = SupplySave.TryLoad(_world, _pendingSave, _captureOverflow, log);
             SupplySave.TryLoadRefugees(_refugees, loaded ? RefugeeStore.Pending : null, log);  // a reseeded world starts with nobody away
@@ -293,7 +297,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _captureOverflow = false;
 
             _watch.PrimeSites(data);
-            _ruinHost = new EngineRuinHost(world, data);
+            _ruinHost = new EngineRuinHost(world, data, log);
             _rebuilder.Reset();
             _impacts.Reset();
             _townFed.Reset();

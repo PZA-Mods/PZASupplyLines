@@ -60,17 +60,22 @@ public sealed class ItemCatalog
     readonly HashSet<string> _edibleFoodIds;
     readonly Dictionary<Good, List<string>> _edibleByLine;
     readonly Dictionary<string, Culture> _culturesById;
+    readonly IReadOnlyDictionary<string, string> _itemNames;
+    readonly Dictionary<Good, int> _itemsPerGood = [];
 
     ItemCatalog(
         Dictionary<string, Good> byItem,
         HashSet<string> edibleFoodIds,
         Dictionary<Good, List<string>> edibleByLine,
-        Dictionary<string, Culture> culturesById)
+        Dictionary<string, Culture> culturesById,
+        IReadOnlyDictionary<string, string> itemNames)
     {
         _byItem = byItem;
         _edibleFoodIds = edibleFoodIds;
         _edibleByLine = edibleByLine;
         _culturesById = culturesById;
+        _itemNames = itemNames;
+        foreach (var g in byItem.Values) _itemsPerGood[g] = _itemsPerGood.GetValueOrDefault(g) + 1;
     }
 
     public static readonly Culture DefaultCulture = new("default", new HashSet<Good>());
@@ -114,8 +119,23 @@ public sealed class ItemCatalog
                     markup = factor;
         }
 
-        return new Culture(id, noEat, contrabandIllegal, markup);
+        return new Culture(id, noEat, contrabandIllegal, markup) { Prices = GoodPrices(prices), PriceList = PricedItems(prices) };
     }
+
+    /// <summary>0.15.0: a culture's price for each good, as the geometric mean over every item of that good (an item it doesn't price counts
+    /// as 1), so one dear sword doesn't make all arms dear.</summary>
+    Dictionary<Good, double> GoodPrices(IReadOnlyDictionary<string, float>? prices)
+    {
+        var logs = new Dictionary<Good, double>();
+        foreach (var (itemId, factor) in prices ?? new Dictionary<string, float>())
+            if (factor > 0 && float.IsFinite(factor) && Classify(itemId) is { } g) logs[g] = logs.GetValueOrDefault(g) + Math.Log(factor);
+        return logs.ToDictionary(p => p.Key, p => Math.Exp(p.Value / _itemsPerGood[p.Key]));
+    }
+
+    List<(string, double)> PricedItems(IReadOnlyDictionary<string, float>? prices) =>
+        [.. (prices ?? new Dictionary<string, float>())
+            .Where(p => p.Value > 0 && float.IsFinite(p.Value) && Math.Abs(p.Value - 1) > 0.001f && _itemNames.ContainsKey(p.Key))
+            .Select(p => (_itemNames[p.Key], (double)p.Value)).Distinct()];
 
     /// <summary>Builds the catalog from a live Meitou <see cref="GameDatabase"/>.</summary>
     public static ItemCatalog FromDatabase(GameDatabase db)
@@ -320,7 +340,8 @@ public sealed class ItemCatalog
         }
 
         // 8. Build culture diet and contraband-legality objects for every culture record
-        var temp = new ItemCatalog(result, edibleFoods, edibleByLine, new Dictionary<string, Culture>(StringComparer.Ordinal));
+        var temp = new ItemCatalog(result, edibleFoods, edibleByLine, new Dictionary<string, Culture>(StringComparer.Ordinal),
+            byId.ToDictionary(p => p.Key, p => p.Value.Name, StringComparer.Ordinal));
         foreach (var c in cultures)
             temp._culturesById[c.Id] = temp.CultureFrom(c.Id, c.Forbidden, c.Illegal, c.Prices);
 

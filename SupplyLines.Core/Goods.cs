@@ -60,6 +60,16 @@ public sealed record Culture
     /// <summary>Highest culture price factor for contraband here (e.g. 12.0 in UC, 1.0 in Swamp).</summary>
     public double ContrabandMarkup { get; init; } = 1.0;
 
+    readonly double[] _price = [.. Enumerable.Repeat(1.0, Goods.Count)];
+    /// <summary>0.15.0: what this culture pays for a good against the normal price (1 = normal), from its trade prices. A bad number counts as 1.</summary>
+    public IReadOnlyDictionary<Good, double> Prices
+    {
+        init { foreach (var (g, f) in value) if ((int)g is >= 0 and < Goods.Count) _price[(int)g] = f > 0 && double.IsFinite(f) ? f : 1; }
+    }
+    public double Price(Good g) => _price[(int)g];
+    /// <summary>0.15.0: every item this culture prices for itself (name, factor), tracked by Supply Lines or not. Shown in the ledger only.</summary>
+    public IReadOnlyList<(string Item, double Factor)> PriceList { get; init; } = [];
+
     public bool Eats(Good line) => Goods.IsFood(line) && (_noEatMask & (1 << (int)line)) == 0;
 }
 
@@ -140,6 +150,9 @@ public sealed class SupplyConfig
     public double SurplusReserveDays = 6.0;
     public double NeedReserveDays = 5.0;
     public double TradePriceGap = 1.25;
+    /// <summary>0.15.0: ordinary caravans also follow what a town's culture pays, held to these bounds. Hungry towns still come first for food.</summary>
+    public bool TownPrices = true;
+    public double TownPriceMin = 0.5, TownPriceMax = 2.0;
     public double MaxRouteCost = 120_000.0;
     public double DefaultEscort = 1.0;
     public double EscortScale = 1.0;

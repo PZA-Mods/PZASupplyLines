@@ -5,11 +5,11 @@ using System.Text;
 
 namespace PZA.SupplyLines.Meitou;
 
-/// <summary>The ledger's header and its five lists, as lines. Immutable.</summary>
+/// <summary>The ledger's header and its six lists, as lines. Immutable.</summary>
 public sealed record LedgerView(string Header, IReadOnlyList<string> Shortages, IReadOnlyList<string> Caravans,
-    IReadOnlyList<string> Treasuries, IReadOnlyList<string> News, IReadOnlyList<string> Ruins)
+    IReadOnlyList<string> Treasuries, IReadOnlyList<string> News, IReadOnlyList<string> Ruins, IReadOnlyList<string> Prices)
 {
-    public const byte WireVersion = 1;
+    public const byte WireVersion = 2;
     /// <summary>The most lines of one list, and characters of one line, that cross the wire.</summary>
     public const int MaxLines = 60, MaxChars = 300;
 
@@ -22,13 +22,14 @@ public sealed record LedgerView(string Header, IReadOnlyList<string> Shortages, 
         Lines(w, Treasuries);
         Lines(w, News);
         Lines(w, Ruins);
+        Lines(w, Prices);
     }
 
     public static LedgerView Read(BinaryReader r)
     {
         byte version = r.ReadByte();
         if (version != WireVersion) throw new InvalidDataException($"ledger version {version}, this build reads {WireVersion}");
-        return new(r.ReadString(), Lines(r), Lines(r), Lines(r), Lines(r), Lines(r));
+        return new(r.ReadString(), Lines(r), Lines(r), Lines(r), Lines(r), Lines(r), Lines(r));
     }
 
     static string Cut(string s) => s.Length <= MaxChars ? s : s[..(char.IsHighSurrogate(s[MaxChars - 1]) ? MaxChars - 1 : MaxChars)];

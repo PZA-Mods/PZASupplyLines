@@ -17,11 +17,13 @@ public static class SupplyLedgerWindow
     static List<string> s_treasuries = [];
     static List<string> s_news = [];
     static List<string> s_ruins = [];
+    static List<string> s_prices = [];
     public const int NewsShown = 50;
 
     static readonly string HelpText =
         "PZA's Supply Lines Ledger\n\n" +
         "- Shortages: Towns running low on food, iron, arms, or contraband, with live shop price multipliers (0.60x-2.20x ordinary; 0.80x-1.50x contraband).\n" +
+        "- Town Prices: what each people pays more or less for than usual, from Kenshi's own data and any mod that changes trade prices. Caravans follow it too, and hungry towns still get their food first. Shortage prices come on top.\n" +
         "- Caravans: Active supply, trade, and smuggler caravans moving on real roads (handed to real squads near you).\n" +
         "- Treasuries: Richest hubs vs. strapped towns (scales shop restock purses and daily NPC shopper wages), plus your auto-detected player outposts.\n" +
         "- How towns are doing (on the Treasuries tab): thriving, steady, struggling or failing, from food, shortages, treasury and goods arriving over the last days. It moves over days, not hours, and changes nothing by itself.\n" +
@@ -55,6 +57,7 @@ public static class SupplyLedgerWindow
             PzaLayout.Text("lbHeader", 0.03, 0.02, 0.94, 0.06, wrap: true),
             PzaLayout.Tabs("tbMain", 0.03, 0.09, 0.94, 0.80,
                 ("Shortages & Prices", [PzaLayout.List("lsShortages", 0.01, 0.02, 0.98, 0.96)]),
+                ("Town Prices", [PzaLayout.List("lsPrices", 0.01, 0.02, 0.98, 0.96)]),
                 ("Caravans", [PzaLayout.List("lsCaravans", 0.01, 0.02, 0.98, 0.96)]),
                 ("Treasuries & Bases", [PzaLayout.List("lsTreasuries", 0.01, 0.02, 0.98, 0.96)]),
                 ("News", [PzaLayout.List("lsNews", 0.01, 0.02, 0.98, 0.96)]),
@@ -79,7 +82,7 @@ public static class SupplyLedgerWindow
         Show(EconomyApi.Active ? Build() : Empty("Supply Lines: inactive (start or load a game)", "No active world."));
     }
 
-    static LedgerView Empty(string header, string line) => new(header, [line], [line], [line], [line], [line]);
+    static LedgerView Empty(string header, string line) => new(header, [line], [line], [line], [line], [line], [line]);
 
     static void Show(LedgerView v)
     {
@@ -89,6 +92,7 @@ public static class SupplyLedgerWindow
         s_treasuries = [.. v.Treasuries];
         s_news = [.. v.News];
         s_ruins = [.. v.Ruins];
+        s_prices = [.. v.Prices];
     }
 
     /// <summary>The ledger from the running world (single player, or the server's copy for its players).</summary>
@@ -191,7 +195,7 @@ public static class SupplyLedgerWindow
                 nameOf[nid] = row.TryGetValue("Name", out var nn) ? nn?.ToString() ?? nid : nid;
         string header = $"Places: {nodes.Count} | Caravans: {caravans.Count} | Besieged: {besieged} | Your Outposts: {playerBases}";
         if (LedgerPublisher.SwitchedOff) header += " | switched off by an admin (supply off)";
-        return new(header, shortages, onRoads, tOut, NewsLines(EconomyApi.News(), nameOf), RuinLines(EconomyApi.Ruins()));
+        return new(header, shortages, onRoads, tOut, NewsLines(EconomyApi.News(), nameOf), RuinLines(EconomyApi.Ruins()), PriceLines(EconomyApi.PriceGroups()));
     }
 
     /// <summary>The newest <see cref="NewsShown"/> events, newest first, as "Day N: text".</summary>
@@ -212,6 +216,25 @@ public static class SupplyLedgerWindow
             lines.Add($"Day {(int)(hours / 24) + 1}: {Strings.NewsLine(key, name, good, amount, other)}");
         }
         return lines.Count == 0 ? ["Nothing has happened yet."] : lines;
+    }
+
+    /// <summary>For each culture with prices of its own: its towns, then its dearest and its cheapest items.</summary>
+    public static List<string> PriceLines(IReadOnlyList<(List<string> Towns, IReadOnlyList<(string Item, double Factor)> Prices)> groups)
+    {
+        const int Towns = 4, Items = 8;
+        static string Join(List<(string Item, double Factor)> items) =>
+            string.Join(", ", items.Take(Items).Select(p => $"{p.Item} {p.Factor.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}x"))
+            + (items.Count > Items ? $" and {items.Count - Items} more" : "");
+        var lines = new List<string>();
+        foreach (var (towns, prices) in groups.OrderBy(g => g.Towns[0], StringComparer.Ordinal))
+        {
+            var dear = prices.Where(p => p.Factor > 1).OrderByDescending(p => p.Factor).ThenBy(p => p.Item, StringComparer.Ordinal).ToList();
+            var cheap = prices.Where(p => p.Factor < 1).OrderBy(p => p.Factor).ThenBy(p => p.Item, StringComparer.Ordinal).ToList();
+            lines.Add($"--- {string.Join(", ", towns.Take(Towns))}{(towns.Count > Towns ? $" and {towns.Count - Towns} more" : "")} ---");
+            if (dear.Count > 0) lines.Add("Pays more: " + Join(dear));
+            if (cheap.Count > 0) lines.Add("Cheap: " + Join(cheap));
+        }
+        return lines.Count == 0 ? ["No town has prices of its own."] : lines;
     }
 
     /// <summary>Ruins still being rebuilt first (fewest left first), then the ones whose ruined buildings are all repaired.</summary>
@@ -258,6 +281,7 @@ public static class SupplyLedgerWindow
         PzaWindow.Lines(b, "lsTreasuries", s_treasuries);
         PzaWindow.Lines(b, "lsNews", s_news);
         PzaWindow.Lines(b, "lsRuins", s_ruins);
+        PzaWindow.Lines(b, "lsPrices", s_prices);
         s_window?.Paragraphs(b, "lsHelp", HelpText);
         PzaWindow.Enable(b, "btnRefresh", "btnClose");
     }
