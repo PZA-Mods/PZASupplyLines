@@ -300,9 +300,50 @@ public class GameLayerTests
         var capital = nodes.Single(n => n.Id == "town:capital");
         var fort = nodes.Single(n => n.Id == "town:fort");
         Assert.Equal(0, Goods.Food.Sum(l => fort.Make[(int)l]), 9);       // no shop, nothing of its own
-        Assert.Equal(0.6 * 2 * 1.25, capital.Feeds, 9);
-        Assert.Equal(5 + 0.6 * 2 * 1.25, capital.Make[(int)Good.Grain] + capital.Make[(int)Good.Meat], 9);
+        Assert.Equal(2 * 1.25, capital.Feeds, 9);                          // 0.15.2: all of its need, not 60%
+        Assert.Equal(5 + 2 * 1.25, capital.Make[(int)Good.Grain] + capital.Make[(int)Good.Meat], 9);
         Assert.Equal(1, PlaceBuilder.LastMarketFactions);
+    }
+
+    [Fact]
+    public void Regions_a_town_no_caravan_can_reach_restocks_all_of_its_food_itself()
+    {
+        PlaceSpec[] specs =
+        [
+            Spec("farm", TownType.Village, SupplyLore.HolyNation, 20, 0, farm: [Good.Grain]),
+            Spec("far-farm", TownType.Village, SupplyLore.HolyNation, 20, 90_000, farm: [Good.Grain]),
+            Spec("town", TownType.Town, SupplyLore.HolyNation, 100, 40_000, shop: [Good.Grain]),
+        ];
+        var cut = PlaceBuilder.BuildNodes(specs, null, _ => (_, _) => false);
+        Assert.Equal(5, cut.Single(n => n.Id == "town:town").Make[(int)Good.Grain], 9);
+        Assert.Equal(0, cut.Sum(n => n.Feeds));
+        Assert.Equal((0, 1), (PlaceBuilder.LastFedTowns, PlaceBuilder.LastCutOff));
+
+        var second = PlaceBuilder.BuildNodes(specs, null, _ => (from, _) => from.Id == "town:far-farm");   // the nearest has no road: the next one feeds it
+        Assert.Equal(0, second.Single(n => n.Id == "town:farm").Feeds);
+        Assert.Equal(0.6 * 5 * 1.25, second.Single(n => n.Id == "town:far-farm").Feeds, 9);
+    }
+
+    [Fact]
+    public void A_supplier_sends_food_once_its_own_reserve_is_safe()
+    {
+        SupplyWorld World(double feeds, double destFeeds)
+        {
+            var free = new Culture("free", new HashSet<Good>());
+            var a = new Node("town:a", PlaceKind.Base, new Profile("F", "F"), free) { Residents = 100, Feeds = feeds };
+            var b = new Node("town:b", PlaceKind.Base, new Profile("F", "F"), free) { Residents = 40, X = 5000, Feeds = destFeeds };
+            var w = new SupplyWorld([a, b]) { RngSeed = 3, Roads = new RoadGraph() };
+            w.Roads.Add(a.Id, b.Id, 5000, 0);
+            foreach (var g in Goods.Food) { w.RemoveStock(a.Id, Goods.Key(g), 10000); w.RemoveStock(b.Id, Goods.Key(g), 10000); }
+            w.AddStock(a.Id, Goods.Key(Good.Grain), 50);                                  // needs 5 a day, six days' reserve = 30, store far from full
+            w.Step(1.0);
+            return w;
+        }
+        bool Sent(SupplyWorld w) => w.Caravans.Any(c => c.From == "town:a" && Goods.IsFood(c.Good));
+        var sent = World(2.5, 0);
+        Assert.True(Sent(sent));
+        Assert.True(sent.Find("town:a")!.Stock[(int)Good.Grain] >= 29, "kept its own reserve");
+        Assert.All(sent.Caravans.Where(c => Goods.IsFood(c.Good)), c => Assert.Equal("town:b", c.To));
     }
 
     [Fact]

@@ -268,7 +268,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 _siteNodeIds[i] = string.IsNullOrWhiteSpace(inst) ? "" : $"town:{inst}";
             }
 
-            _world = new SupplyWorld(PlaceBuilder.BuildNodes(specs))
+            _world = new SupplyWorld(PlaceBuilder.BuildNodes(specs, null, nodes => RoadBuilder.Reach(data, nodes, settings.NoGoZones)))
             {
                 RngSeed = world.Seed == 0 ? 0x505A_4153_5550_4C59UL : world.Seed ^ 0x505A_4153_0000_0002UL,
                 IsHostile = (a, b) =>
@@ -281,6 +281,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _world.IsNoGo = (faction, place) => settings.NoGoZones && noGo.Contains(faction, place);
             log(settings.NoGoZones ? "caravans keep out of the lands their own faction's traders avoid" : "caravans go anywhere they are not at war (no-go zones off)");
             _world.Roads = RoadBuilder.Build(data, _world);
+            log($"food regions: {PlaceBuilder.LastFedTowns} places fed by {PlaceBuilder.LastSources} suppliers; {PlaceBuilder.LastCutOff} near one but with no road from it feed themselves");
             log(settings.TownPrices
                 ? $"caravans follow town prices: {_world.Nodes.Count(n => n.Culture.PriceList.Count > 0)} of {_world.Nodes.Count} places have their own"
                 : "caravans follow shortages only (town prices off)");
@@ -368,6 +369,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         if (_world == null) return;
         hasher.Add(_world.StateHash());
         hasher.Add(BitConverter.DoubleToInt64Bits(_lastHour));
+        hasher.Add(_refugees.StateHash());
+        hasher.Add(Towns.StateHash());
+        hasher.Add(TreasureStore.Runs.StateHash());
     }
 
     /// <summary>Layer 3 price filter: one lookup, pure read, zero allocations, never throws or returns negative.</summary>

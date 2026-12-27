@@ -285,4 +285,23 @@ public sealed class TreasureRuns
         catch (IOException e) { throw new InvalidDataException("rich caravan block unreadable", e); }
         catch (FormatException e) { throw new InvalidDataException("rich caravan block unreadable", e); }
     }
+
+    /// <summary>Deterministic 64-bit FNV-1a hash of the rich caravan run state.</summary>
+    public ulong StateHash()
+    {
+        ulong h = 14695981039346656037UL;
+        static ulong Mix(ulong x, ulong v) { x ^= v; return x * 1099511628211UL; }
+        h = Mix(h, (ulong)State);
+        h = Mix(h, (ulong)Number);
+        foreach (char c in From) h = Mix(h, c);
+        foreach (char c in To) h = Mix(h, c);
+        h = Mix(h, (ulong)Good);
+        h = Mix(h, (ulong)BitConverter.DoubleToInt64Bits(DepartHour));
+        h = Mix(h, (ulong)BitConverter.DoubleToInt64Bits(Purse));
+        h = Mix(h, (ulong)CaravanId);
+        h = Mix(h, Known ? 1UL : 0UL);
+        h = Mix(h, Packed ? 1UL : 0UL);
+        h = Mix(h, (ulong)BitConverter.DoubleToInt64Bits(NextHour));
+        return h;
+    }
 }

@@ -130,4 +130,20 @@ public sealed class Prosperity
         foreach (var (id, s) in read) _byNode[id] = s;
         Changes = 0;
     }
+
+    /// <summary>Deterministic 64-bit FNV-1a hash of the towns' prosperity state.</summary>
+    public ulong StateHash()
+    {
+        ulong h = 14695981039346656037UL;
+        static ulong Mix(ulong x, ulong v) { x ^= v; return x * 1099511628211UL; }
+        h = Mix(h, (ulong)_byNode.Count);
+        foreach (var (id, s) in _byNode.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            foreach (char c in id) h = Mix(h, c);
+            h = Mix(h, (ulong)BitConverter.DoubleToInt64Bits(s.Score));
+            h = Mix(h, (ulong)BitConverter.DoubleToInt64Bits(s.Rate));
+            h = Mix(h, (ulong)s.Band);
+        }
+        return h;
+    }
 }

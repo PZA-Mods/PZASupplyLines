@@ -97,4 +97,19 @@ public class NoGoZonesTests
         Assert.False(zones.Contains("nobody", hill));
         Assert.False(zones.Contains("18000-gamedata.base", "town:nowhere"));
     }
+
+    /// <summary>0.15.2, Kenshi's own data: towns whose shopkeepers come from their faction's residents have a food shop.</summary>
+    [Fact]
+    public void Towns_with_their_factions_shopkeepers_have_food_shops()
+    {
+        const string steamDefault = @"C:\Program Files (x86)\Steam\steamapps\common\Kenshi";
+        var install = GameInstall.IsValid(steamDefault) ? GameInstall.Open(steamDefault) : GameInstall.Locate();
+        Assert.NotNull(install);
+        var db = GameDatabase.Load(LoadOrder.BaseGame(install));
+        var levels = WorldLevelData.LoadBaseGame(install);
+        var data = PopulationData.Create(db, levels.Towns().ToList(), biomes: BiomeMap.Create(db, WeatherAreas.Load(install)));
+        var (specs, _) = PlaceReader.Read(data, ItemCatalog.FromDatabase(db));
+        foreach (var name in new[] { "Mongrel", "Squin", "Bad Teeth", "Flats Lagoon" })
+            Assert.True(specs.Where(s => s.Name == name).Any(s => s.ShopFoodLines.Count > 0), $"{name}: no food shop read");
+    }
 }

@@ -349,9 +349,9 @@ static class Program
         foreach (var g in w.Nodes.Where(n => !n.Holder.Fauna && n.Kind != PlaceKind.Lair && !string.IsNullOrEmpty(n.Holder.Faction)).GroupBy(n => n.Holder.Faction))
         {
             var e = g.Where(n => w.FoodNeed(n) > 0).ToList();
-            double feeds = e.Sum(n => n.Feeds), others = e.Where(n => n.Feeds <= 0).Sum(w.FoodNeed);
+            double feeds = e.Sum(n => n.Feeds), others = e.Where(n => n.Feeds <= 0).Sum(n => w.FoodNeed(n) * (Goods.Food.Any(l => n.Make[(int)l] > 0) ? 1 - cfg0.RegionLocalShare : 1));   // 0.15.2: all of it for a place that makes nothing
             if (feeds > 0) fz.Count("region_fed");
-            if (!fz.Expect(feeds <= (1 - cfg0.RegionLocalShare) * cfg0.RegionSurplus * others + 1e-6, $"faction {g.Key} feeds {feeds} for others needing {others}")) return;
+            if (!fz.Expect(feeds <= cfg0.RegionSurplus * others + 1e-6, $"faction {g.Key} feeds {feeds} for others short of {others}")) return;
             foreach (var t in e)
             {
                 double make = Goods.Food.Sum(l => t.Make[(int)l]);

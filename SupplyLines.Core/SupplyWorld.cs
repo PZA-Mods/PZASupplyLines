@@ -1051,7 +1051,11 @@ public sealed class SupplyWorld
                 double minKeep = Cfg.SurplusReserveDays * DailyNeed(u, g);
                 double surplusBloc = stockU - Math.Max(Cfg.BlocSurplusCapFrac * capU, minKeep);
                 double surplusTrade = stockU - Math.Max(Cfg.TradeSurplusCapFrac * capU, minKeep);
-                if (surplusBloc < 1.0 && surplusTrade < 1.0) continue;
+                // 0.15.2: a place that grows food for others (Node.Feeds) sends it to them once its own reserve is safe, not only when its store
+                // is nearly full (Admag took about 60 days to fill first, and the Great Fortress went hungry from day 30). Never to another
+                // such place, so two of them cannot pass the same food back and forth.
+                double surplusFeed = Goods.IsFood(g) && u.Feeds > 0 ? Math.Max(surplusBloc, stockU - minKeep) : surplusBloc;
+                if (surplusFeed < 1.0 && surplusTrade < 1.0) continue;
 
                 // 1. Bloc supply first (same bloc, most urgent reachable receiver whose culture allows g)
                 Node? bestDest = null;
@@ -1059,13 +1063,14 @@ public sealed class SupplyWorld
                 double bestScore = 0;
                 bool isBlocDispatch = false, priceLed = false;
 
-                if (surplusBloc >= 1.0 && !string.IsNullOrEmpty(u.Holder.Bloc))
+                if (surplusFeed >= 1.0 && !string.IsNullOrEmpty(u.Holder.Bloc))
                 {
                     foreach (var v in _nodes)
                     {
                         if (pathChecks >= MaxPathChecksPerStep) break;
                         if (ReferenceEquals(u, v) || v.Besieged || v.Kind == PlaceKind.Lair || v.Holder.Fauna) continue;
                         if (!string.Equals(v.Holder.Bloc, u.Holder.Bloc, StringComparison.Ordinal)) continue;
+                        if (surplusBloc < 1.0 && v.Feeds > 0) continue;
                         if (Goods.IsFood(g) && !v.Culture.Eats(g)) continue; // claim C6
                         double dx = u.X - v.X, dz = u.Z - v.Z;
                         if (dx * dx + dz * dz > maxDist2) continue;
@@ -1122,7 +1127,7 @@ public sealed class SupplyWorld
 
                 if (bestDest != null && bestPath != null && bestPath.Length >= 2)
                 {
-                    double avail = isBlocDispatch ? surplusBloc : surplusTrade;
+                    double avail = !isBlocDispatch ? surplusTrade : bestDest.Feeds > 0 ? surplusBloc : surplusFeed;
                     double room = Math.Max(0, Cap(bestDest, g) - bestDest.Stock[(int)g]);
                     double q = Math.Min(Math.Min(avail, room), Cfg.PackSize);
                     if (q >= 1.0 && u.Stock[(int)g] >= q)
@@ -1207,7 +1212,7 @@ public sealed class SupplyWorld
         }
     }
 
-    internal bool CanPass(string nodeId, string faction)
+    public bool CanPass(string nodeId, string faction)
     {
         var n = Find(nodeId);
         if (n == null || n.Besieged) return false;

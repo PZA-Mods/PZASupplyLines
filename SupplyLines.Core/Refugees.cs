@@ -246,4 +246,27 @@ public sealed class Refugees
         _flights.AddRange(flights);
         foreach (var (k, h) in last) _lastReturn[k] = h;
     }
+
+    /// <summary>Deterministic 64-bit FNV-1a hash of the refugee flights and cooldowns.</summary>
+    public ulong StateHash()
+    {
+        ulong h = 14695981039346656037UL;
+        static ulong Mix(ulong x, ulong v) { x ^= v; return x * 1099511628211UL; }
+        h = Mix(h, (ulong)_flights.Count);
+        foreach (var f in _flights)
+        {
+            foreach (char c in f.From) h = Mix(h, c);
+            foreach (char c in f.To) h = Mix(h, c);
+            h = Mix(h, (ulong)f.People);
+            h = Mix(h, (ulong)BitConverter.DoubleToInt64Bits(f.LeftHour));
+            h = Mix(h, (ulong)BitConverter.DoubleToInt64Bits(f.HomeFedHours));
+        }
+        h = Mix(h, (ulong)_lastReturn.Count);
+        foreach (var (k, v) in _lastReturn.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            foreach (char c in k) h = Mix(h, c);
+            h = Mix(h, (ulong)BitConverter.DoubleToInt64Bits(v));
+        }
+        return h;
+    }
 }

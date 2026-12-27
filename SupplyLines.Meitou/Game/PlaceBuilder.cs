@@ -8,6 +8,7 @@ using Meitou.Data.Gameplay.Construction;
 using Meitou.Data.Gameplay.Economy;
 using Meitou.Simulation.Factions;
 using Meitou.Simulation.Population;
+using Meitou.Simulation.Trading;
 
 namespace PZA.SupplyLines.Meitou.Game;
 
@@ -55,8 +56,10 @@ public static class PlaceBuilder
         return (kind, weight);
     }
 
-    /// <summary>Builds a <see cref="Node"/> list from plain specs; skips invalid/duplicate ids and unowned lairs.</summary>
-    public static List<Node> BuildNodes(IEnumerable<PlaceSpec> specs, SupplyConfig? cfg = null)
+    /// <summary>Builds a <see cref="Node"/> list from plain specs; skips invalid/duplicate ids and unowned lairs. <paramref name="reach"/>
+    /// (0.15.2, <see cref="RoadBuilder.Reach"/>) makes from the finished places the test whether a caravan can walk from one to another; without
+    /// it every place within a caravan's straight-line reach counts.</summary>
+    public static List<Node> BuildNodes(IEnumerable<PlaceSpec> specs, SupplyConfig? cfg = null, Func<List<Node>, Func<Node, Node, bool>>? reach = null)
     {
         cfg ??= new SupplyConfig();
         var nodes = new List<Node>();
@@ -124,24 +127,25 @@ public static class PlaceBuilder
 
             nodes.Add(node);
         }
-        if (cfg.Regions) Regionalize(food, cfg);
+        if (cfg.Regions) Regionalize(food, cfg, reach?.Invoke(nodes));
         return nodes;
     }
 
     /// <summary>Points of the region pass, counted so a run can show it fired.</summary>
-    public static int LastFedTowns, LastSources, LastMarketFactions;
+    public static int LastFedTowns, LastSources, LastMarketFactions, LastCutOff;
 
     /// <summary>
     /// 0.10 (regions): farms feed the towns of their faction within a caravan's reach. Sources are a faction's farming places, or, for a
     /// faction with none, its bases with a food shop (the capital supplies the kingdom). Each other eating place of the faction whose people
     /// eat a line its nearest source in reach makes restocks only <see cref="SupplyConfig.RegionLocalShare"/> of its need itself (in its own
-    /// shop lines; nothing without a shop), and that source grows the rest times <see cref="SupplyConfig.RegionSurplus"/> (<see cref="Node.Feeds"/>).
+    /// shop lines; nothing without a shop), and that source grows the rest (all of it for a place without a shop) times
+    /// <see cref="SupplyConfig.RegionSurplus"/> (<see cref="Node.Feeds"/>).
     /// A source that feeds others keeps <see cref="SupplyConfig.FarmOwnMult"/> times its own need; a source feeding nobody and a place with
     /// no source in reach keep 0.9.1's rule.
     /// </summary>
-    static void Regionalize(List<(Node Node, List<Good> Farm, List<Good> Shop, double Need)> food, SupplyConfig cfg)
+    static void Regionalize(List<(Node Node, List<Good> Farm, List<Good> Shop, double Need)> food, SupplyConfig cfg, Func<Node, Node, bool>? canReach)
     {
-        LastFedTowns = 0; LastSources = 0; LastMarketFactions = 0;
+        LastCutOff = 0; LastFedTowns = 0; LastSources = 0; LastMarketFactions = 0;
         double reach2 = cfg.MaxRouteCost * cfg.MaxRouteCost;
         if (!(reach2 > 0) || !double.IsFinite(reach2)) return;
         double local = double.IsFinite(cfg.RegionLocalShare) ? Math.Clamp(cfg.RegionLocalShare, 0, 1) : 1;
@@ -159,14 +163,20 @@ public static class PlaceBuilder
             foreach (var t in all)
             {
                 if (sources.Any(x => ReferenceEquals(x.Node, t.Node))) continue;
-                var best = sources
+                var near = sources
                     .Where(x => (market ? x.Shop : x.Farm).Any(t.Node.Culture.Eats))
                     .Select(x => (Src: x, D2: Sq(x.Node.X - t.Node.X) + Sq(x.Node.Z - t.Node.Z)))
-                    .Where(x => x.D2 <= reach2).OrderBy(x => x.D2).Select(x => x.Src.Node).FirstOrDefault();
-                if (best == null) continue;
+                    .Where(x => x.D2 <= reach2).OrderBy(x => x.D2).Select(x => x.Src.Node).ToList();
+                var best = canReach == null ? near.FirstOrDefault() : near.FirstOrDefault(x => canReach(x, t.Node));
+                if (best == null)
+                {
+                    if (near.Count > 0) LastCutOff++;   // 0.15.2: near a source, but no road a caravan can take: it restocks all of its need itself
+                    continue;
+                }
                 for (int l = 0; l < 5; l++) t.Node.Make[l] = 0;
                 if (t.Shop.Count > 0 && local > 0) foreach (var l in t.Shop) t.Node.Make[(int)l] = local * t.Need / t.Shop.Count;
-                feeds[best] = feeds.GetValueOrDefault(best) + (1 - local) * t.Need * surplus;
+                // 0.15.2: a place with no shop restocks nothing itself, so its source grows all of its need (it grew only 1 - local of it)
+                feeds[best] = feeds.GetValueOrDefault(best) + (t.Shop.Count > 0 ? 1 - local : 1) * t.Need * surplus;
                 LastFedTowns++;
             }
             foreach (var x in sources)
@@ -347,6 +357,7 @@ public static class PlaceReader
             ReadSquadLinks(site.Town.Residents, forceCivilian: false);
             ReadSquadLinks(site.Town.BarSquads, forceCivilian: true);
             ReadSquadLinks(site.Town.DefaultResident, forceCivilian: false);
+            foreach (var g in TownShopFood(data, catalog, site, GetSquad, GetVendor)) shopFood.Add(g);
 
             string nodeId = $"town:{site.InstanceId}";
             names[nodeId] = site.Record.Name;
@@ -370,6 +381,30 @@ public static class PlaceReader
         }
 
         return (specs, names);
+    }
+
+    /// <summary>
+    /// The food lines the town's traders stock, by the game's own rules (0.15.2): its residents are its faction's then its own
+    /// (<see cref="ResidentHomes.Entries"/>), its bar squads likewise, and a trader with no vendor list of its own sells its faction's
+    /// (<see cref="ShopFiller.VendorLinks"/>). Before, only the town record's own lists were read, so a town whose shopkeepers come from its
+    /// faction (Mongrel, Squin) counted as having no food shop.
+    /// </summary>
+    static HashSet<Good> TownShopFood(PopulationData pop, ItemCatalog catalog, TownSite site, Func<string, SquadTemplate?> squad, Func<string, VendorList?> vendor)
+    {
+        var food = new HashSet<Good>();
+        int fi = site.Town.Faction is { } fid ? pop.FactionIndex(fid) : -1;
+        if (fi < 0) return food;
+        var faction = pop.Factions[fi];
+        var record = pop.Db.Find(faction.Id);
+        foreach (var e in ResidentHomes.Entries(site.Town, faction).Concat(PopulationSystem.BarEntries(site.Town, faction)))
+        {
+            if (squad(e.Id) is not { IsTrader: true } sq) continue;
+            foreach (var link in ShopFiller.VendorLinks(sq, record))
+                if (vendor(link.Id) is { } list)
+                    foreach (var entry in list.Entries)
+                        if (catalog.Classify(entry.Id) is { } g && Goods.IsFood(g)) food.Add(g);
+        }
+        return food;
     }
 
     /// <summary>

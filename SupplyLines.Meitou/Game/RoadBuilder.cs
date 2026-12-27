@@ -13,6 +13,25 @@ public static class RoadBuilder
     const double RoadHazard = 0.02;
     const double OverlandHazard = 0.06;
 
+    /// <summary>
+    /// Whether a caravan of the first place's faction can walk to the second (0.15.2): a road route within its longest trip, past no enemy town
+    /// and no land its faction avoids. For <see cref="PlaceBuilder.BuildNodes"/>, which then leans only on suppliers that can deliver.
+    /// </summary>
+    public static Func<Node, Node, bool> Reach(PopulationData data, List<Node> nodes, bool noGoZones)
+    {
+        var probe = new SupplyWorld(nodes)      // only asked for routes; the real world seeds the same places again
+        {
+            IsHostile = (a, b) =>
+            {
+                int fa = data.FactionIndex(a), fb = data.FactionIndex(b);
+                return fa >= 0 && fb >= 0 && data.Relations.IsHostile(fa, fb);
+            },
+        };
+        if (noGoZones) probe.IsNoGo = new NoGoZones(data, probe).Contains;
+        var roads = Build(data, probe);
+        return (from, to) => roads.FindPath(from.Id, to.Id, id => probe.CanPass(id, from.Holder.Faction), probe.Cfg, probe.Cfg.MaxRouteCost) != null;
+    }
+
     public static RoadGraph Build(PopulationData data, SupplyWorld world)
     {
         var graph = new RoadGraph();

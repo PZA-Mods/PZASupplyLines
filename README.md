@@ -2,6 +2,13 @@
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/V1V52D7I3O)
 
+> **Version 0.15.2 (2026-12-27, on the Workshop as a beta; not proven in play): isolated towns no longer run short of food for no reason** (reported by a player on the Workshop).
+> - **Suppliers a caravan can reach.** A town restocks only 40% of its food itself when a farm or market town of its faction supplies it. That supplier was picked by straight-line distance, so on Kenshi's own map 30 of 64 such towns waited for food no caravan could bring. Now a road route must exist; a town without one restocks all of its food itself.
+> - **Shopkeepers from the faction count.** Mongrel, Squin, Bad Teeth, Flotsam Village and Grayflayer Village were read as having no food shop, because their shopkeepers come from their faction's residents, not the town's own list.
+> - **Suppliers send sooner.** A town that grows food for others sends it once six days of its own food are safe, not only when its store is nearly full; and it now grows all the food of a place that has no shop (the Great Fortress), not three quarters of it.
+> - Offline on the real map, 60 days, three seeds: 12 places spent part of their time under 90% fed before (Mongrel 85%, Squin 44%); now only Cat-Lon's Exile (no food shop, no road) and, 3% of the time, the Secret Drug Farm. Blockading every supplier for 40 days still leaves 29 towns hungry.
+> - The log says at the start how many places are fed by suppliers and how many feed themselves. Also in: each world keeps its own refugee, treasure and prosperity data.
+>
 > **Version 0.15.1 (2026-12-27 on the Workshop as a beta; installed 2026-12-26; not seen in game): on Meitou 0.53.0 and newer the trade routes are the game's own map lines, so they show in both map styles; older versions as before.**
 >
 > **Version 0.15.0 (branch `town-prices`, 2026-12-26, installed 2026-12-26 from ada7d2e, released with 0.15.1, not proven in play): caravans follow town prices.**

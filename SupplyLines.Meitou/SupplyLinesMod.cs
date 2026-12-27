@@ -1,6 +1,7 @@
 // PZA's Supply Lines for Meitou: mod entry. Author: PZA. Licence: GPLv3 or later.
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Meitou.Modding;
 using Meitou.Simulation;
@@ -28,16 +29,19 @@ public sealed class SupplyLinesMod : IMod, IModDataPhase
         context.Log(Strings.Loaded(version));
         var settings = new SupplySettings();
         context.AddSettings(settings);
-        var refugees = new RefugeeStore();
-        var treasure = new TreasureStore();
-        var prosperity = new ProsperityStore();
+        // each world has its own stores: the next world is built while the old one still runs, and a failed load goes back to the old one
+        var stores = new ConditionalWeakTable<SystemBuildContext, WorldStores>();
         var admin = new PzaSwitch();
         context.AddSystem("supply-admin", _ => { admin.Off = false; return admin; }, SystemAnchor.AfterPart(StandardParts.Trade));
-        context.AddSystem(SystemName, b => new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = refugees, TreasureStore = treasure, ProsperityStore = prosperity },
+        context.AddSystem(SystemName, b =>
+            {
+                var own = stores.GetOrCreateValue(b);
+                return new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = own.Refugees, TreasureStore = own.Treasure, ProsperityStore = own.Prosperity };
+            },
             SystemAnchor.AfterPart(StandardParts.Trade));
-        context.AddSystem(RefugeeSaveSystem.Name, _ => new RefugeeSaveSystem(refugees), SystemAnchor.AfterPart(StandardParts.Trade));
-        context.AddSystem(TreasureSaveSystem.Name, _ => new TreasureSaveSystem(treasure), SystemAnchor.AfterPart(StandardParts.Trade));
-        context.AddSystem(ProsperitySaveSystem.Name, _ => new ProsperitySaveSystem(prosperity), SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddSystem(RefugeeSaveSystem.Name, b => new RefugeeSaveSystem(stores.GetOrCreateValue(b).Refugees), SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddSystem(TreasureSaveSystem.Name, b => new TreasureSaveSystem(stores.GetOrCreateValue(b).Treasure), SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddSystem(ProsperitySaveSystem.Name, b => new ProsperitySaveSystem(stores.GetOrCreateValue(b).Prosperity), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddDebugCommand("Supply Lines: readout (/supply)", _ => SupplyReadout.Readout(8));
         context.AddDebugCommand("Supply Lines: open / close ledger", _ => { SupplyLedgerWindow.Toggle(); return "ledger"; });
         context.AddDebugCommand("Supply Lines: teleport selected to nearest live caravan", ctx => TeleportToCaravan(ctx, preferLive: true));

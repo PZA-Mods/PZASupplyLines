@@ -61,6 +61,7 @@ public static class SupplySave
         }
         catch (InvalidDataException e)
         {
+            runs.Reset();
             log?.Invoke($"saved rich caravan could not be read ({e.Message}): starting with none");
             return false;
         }
@@ -79,6 +80,7 @@ public static class SupplySave
         }
         catch (InvalidDataException e)
         {
+            towns.Reset();
             log?.Invoke($"saved prosperity could not be read ({e.Message}): every town starts at steady");
             return false;
         }
