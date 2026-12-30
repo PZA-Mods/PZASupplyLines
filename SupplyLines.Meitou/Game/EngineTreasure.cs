@@ -75,6 +75,7 @@ public sealed class EngineTreasure(World world, PopulationData data, ItemCatalog
         for (int s = 0; s < table.HighWater; s++)
         {
             if (!table.Next[s].Alive || table.Cold(s) is not { Inventory: { } inv } c || (!c.IsPlayer && !PlayerFactions.IsHuman(world, c.Faction))) continue;
+            if (PlayerFactions.IsAutonomous(world, c.SquadId)) continue;
             any |= TakeFrom(inv);
             foreach (var bag in inv.CarriedBags()) any |= TakeFrom(bag);
         }
@@ -143,7 +144,8 @@ public sealed class EngineTreasure(World world, PopulationData data, ItemCatalog
     {
         var table = world.Characters;
         for (int s = 0; s < table.HighWater; s++)
-            if (table.Next[s].Alive && table.Cold(s) is { IsPlayer: true, Inventory: { } inv } && data.Items.Create(MapRecord) is { } map) return inv.Add(map);
+            if (table.Next[s].Alive && table.Cold(s) is { IsPlayer: true, Inventory: { } inv } c && !PlayerFactions.IsAutonomous(world, c.SquadId)
+                && data.Items.Create(MapRecord) is { } map) return inv.Add(map);
         return false;
     }
 }

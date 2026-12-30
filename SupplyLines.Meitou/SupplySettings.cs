@@ -41,7 +41,7 @@ public sealed class SupplySettings
     [Setting("Link to Dustlife", Hint = "Reads sieges and war raids from Dustlife so war disrupts production, road risk, and warehouses.")]
     public bool DustlifeLink { get; set; } = true;
 
-    [Setting("Follow captures in Dustlife", Hint = "A town taken in Dustlife's war trades with its new owner's towns once it has been held for a day. With Dustlife's off-screen town takeovers off, the people you see there stay the old ones.")]
+    [Setting("Follow captures in Dustlife", Hint = "A town taken in Dustlife's war trades with its new owner's towns once it has been held for a day. With Dustlife's occupying guards on, the winner's guards take over while shopkeepers stay.")]
     public bool DustlifeCaptures { get; set; } = true;
 
     [Setting("Raid loot travels home", Hint = "With Dustlife: raiders and conquerors take part of a place's stores, and half of that walks to their nearest place and is theirs only if they get there. Near you they are a real squad with the loot in their bags. Off: whatever a raid takes is gone, and conquests take nothing.")]

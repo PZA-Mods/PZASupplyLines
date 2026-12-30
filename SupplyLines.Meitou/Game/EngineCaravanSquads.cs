@@ -188,6 +188,7 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
         for (int s = 0; s < table.HighWater; s++)
         {
             if (!table.Next[s].Alive || table.Cold(s) is not { } c || (!c.IsPlayer && !PlayerFactions.IsHuman(world, c.Faction))) continue;
+            if (PlayerFactions.IsAutonomous(world, c.SquadId)) continue;
             var p = table.Next[s].Position;
             into.Add(new Vector2(p.X, p.Z));
         }

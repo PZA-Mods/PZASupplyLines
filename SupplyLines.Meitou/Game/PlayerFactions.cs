@@ -5,6 +5,7 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using Meitou.Simulation;
+using Meitou.Simulation.Factions;
 using Meitou.Simulation.Player;
 
 namespace PZA.SupplyLines.Meitou.Game;
@@ -13,6 +14,7 @@ namespace PZA.SupplyLines.Meitou.Game;
 public static class PlayerFactions
 {
     static readonly Func<World, int, bool>? s_rosterHasFaction = BuildRosterCheck();
+    static readonly Func<Squad, bool>? s_squadIndependent = BuildSquadBool("Independent");
 
     /// <summary>True when <paramref name="faction"/> belongs to any human player or clan in <paramref name="world"/>.</summary>
     public static bool IsHuman(World world, int faction)
@@ -20,6 +22,25 @@ public static class PlayerFactions
         if (faction < 0) return false;
         if (faction == world.Player.Faction) return true;
         return s_rosterHasFaction != null && s_rosterHasFaction(world, faction);
+    }
+
+    /// <summary>True when <paramref name="squadId"/> is autonomous or independent (e.g. Fiefdom town residents, guards, and City Property staff).</summary>
+    public static bool IsAutonomous(World world, int squadId) =>
+        squadId >= 0 && world.Squads.Find(squadId) is { } sq
+        && IsAutonomousFlags(sq.Autonomous, s_squadIndependent != null && s_squadIndependent(sq));
+
+    internal static bool IsAutonomousFlags(bool autonomous, bool independent) => autonomous || independent;
+
+    static Func<Squad, bool>? BuildSquadBool(string name)
+    {
+        try
+        {
+            var prop = typeof(Squad).GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
+            if (prop == null || prop.PropertyType != typeof(bool)) return null;
+            var p = Expression.Parameter(typeof(Squad), "s");
+            return Expression.Lambda<Func<Squad, bool>>(Expression.Property(p, prop), p).Compile();
+        }
+        catch (Exception) { return null; }
     }
 
     /// <summary>What a player faction has found on the map, or null when it is no player's or this Meitou does not say.</summary>

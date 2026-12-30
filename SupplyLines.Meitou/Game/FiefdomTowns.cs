@@ -98,9 +98,9 @@ public sealed class FiefdomTowns
             if (r == null) continue;
             if (Get<bool>(r, "IsGuard")) { guards++; continue; }
             people++;
-            if (!Get<bool>(r, "AtWork") || Get<string>(r, "PostSite") is not { Length: > 0 } post) continue;
+            if (!Get<bool>(r, "AtWork")) continue;
             atWork++;
-            if (catalog.Classify(sites.Makes(post)) is { } g) workers[(int)g]++;
+            if (Get<string>(r, "PostSite") is { Length: > 0 } post && catalog.Classify(sites.Makes(post)) is { } g) workers[(int)g]++;
         }
         return new TownCount { Stock = stock, Boxes = boxes, Residents = people, Guards = guards, AtWork = atWork, Workers = workers };
     }

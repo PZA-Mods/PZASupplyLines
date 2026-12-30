@@ -457,7 +457,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     {
         if (!settings.Enabled || admin?.Off == true || !settings.DynamicPrices || _world == null || _catalog == null || price <= 0) return price;
         string? nodeId = ResolveTradeNode(world, deal.ShopSquad, deal.Customer);
-        return SupplyTrade.ApplyPrice(_world, _catalog, nodeId, deal.Record, price);
+        return nodeId == null ? price : SupplyTrade.ApplyPrice(_world, _catalog, nodeId, deal.Record, price);
     }
 
     /// <summary>Layer 3 trade observer (Meitou >= 0.23.0): feeds player window buys/sells back into town stock; ignores buy-backs and NPC shopping.</summary>
@@ -468,7 +468,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         bool playerSells = sale.Kind == TradeSaleKind.WindowSell;
         var shopParty = playerSells ? sale.Buyer : sale.Seller;
         var customerParty = playerSells ? sale.Seller : sale.Buyer;
+        if (PlayerFactions.IsHuman(world, shopParty.Faction)) return;
         string? nodeId = ResolveTradeNode(world, shopParty.Squad, customerParty.Character);
+        if (nodeId == null) return;
         SupplyTrade.ApplyTrade(_world, _catalog, nodeId, sale.Record, sale.Units, playerSells, sale.Buyback);
         if (sale.Price > 0)
             _world.RecordPlayerTradeMoney(nodeId, playerSells ? -sale.Price : sale.Price);
@@ -488,17 +490,24 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
 
     string? ResolveTradeNode(World world, int shopSquad, CharacterId customer)
     {
-        if (shopSquad >= 0 && world.Squads.Find(shopSquad) is { Town: >= 0 } sq && sq.Town < _siteNodeIds.Length)
-        {
-            string id = _siteNodeIds[sq.Town];
-            if (id.Length > 0) return id;
-        }
-        if (world.Characters.TryResolveNext(customer, out int slot))
-        {
-            int site = data.TownAt(world.Characters.Next[slot].Position);
-            if (site >= 0 && site < _siteNodeIds.Length && _siteNodeIds[site].Length > 0)
-                return _siteNodeIds[site];
-        }
+        var sq = shopSquad >= 0 ? world.Squads.Find(shopSquad) : null;
+        bool shopIsHuman = sq != null && PlayerFactions.IsHuman(world, sq.Faction);
+        int fallbackSite = !shopIsHuman && (sq == null || sq.Town < 0) && world.Characters.TryResolveNext(customer, out int slot)
+            ? data.TownAt(world.Characters.Next[slot].Position) : -1;
+        return ResolveTradeNodeId(sq?.Town, shopIsHuman, fallbackSite, _siteNodeIds);
+    }
+
+    /// <summary>
+    /// Resolves a trade's Supply Lines town node: human-faction shop squads (e.g. Fiefdom City Property merchants with Town == -1)
+    /// return null instead of falling back to the host NPC city at the customer's position.
+    /// </summary>
+    internal static string? ResolveTradeNodeId(int? shopTown, bool shopIsHuman, int fallbackSite, string[] siteNodeIds)
+    {
+        if (shopIsHuman) return null;
+        if (shopTown is >= 0 and var town && town < siteNodeIds.Length && siteNodeIds[town].Length > 0)
+            return siteNodeIds[town];
+        if (fallbackSite >= 0 && fallbackSite < siteNodeIds.Length && siteNodeIds[fallbackSite].Length > 0)
+            return siteNodeIds[fallbackSite];
         return null;
     }
 
