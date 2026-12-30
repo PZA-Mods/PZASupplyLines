@@ -72,11 +72,22 @@ public sealed class EngineTreasure(World world, PopulationData data, ItemCatalog
         if (!HasMap) return false;
         bool any = false;
         var table = world.Characters;
-        for (int s = 0; s < table.HighWater; s++)
+        foreach (var sq in world.Squads.All)
         {
-            if (!table.Next[s].Alive || table.Cold(s) is not { Inventory: { } inv } c || (!c.IsPlayer && !PlayerFactions.IsHuman(world, c.Faction))) continue;
-            any |= TakeFrom(inv);
-            foreach (var bag in inv.CarriedBags()) any |= TakeFrom(bag);
+            if (!PlayerFactions.IsHuman(world, sq.Faction)) continue;
+            if (!sq.Leader.IsNone && table.TryResolveNext(sq.Leader, out int ls) && table.Next[ls].Alive
+                && table.Cold(ls) is { Inventory: { } linv })
+            {
+                any |= TakeFrom(linv);
+                foreach (var bag in linv.CarriedBags()) any |= TakeFrom(bag);
+            }
+            foreach (var id in sq.Members)
+            {
+                if (id == sq.Leader || !table.TryResolveNext(id, out int s) || !table.Next[s].Alive
+                    || table.Cold(s) is not { Inventory: { } inv }) continue;
+                any |= TakeFrom(inv);
+                foreach (var bag in inv.CarriedBags()) any |= TakeFrom(bag);
+            }
         }
         return any;
     }

@@ -26,21 +26,30 @@ public sealed class EngineFoodShelves(World world, string[] siteNodeIds, Func<st
         }
     }
 
-    public bool PlayerNear(int squadId)
+    bool NearSlot(int slot, float near2)
     {
-        if (playerPos.Count == 0) return false;
         var table = world.Characters;
-        float near2 = NearUnits * NearUnits;
-        for (int s = 0; s < table.HighWater; s++)
-        {
-            if (!table.Next[s].Alive || table.Cold(s) is not { } c || c.SquadId != squadId) continue;
-            var p = table.Next[s].Position;
-            var at = new Vector2(p.X, p.Z);
-            foreach (var pp in playerPos)
-                if (Vector2.DistanceSquared(at, pp) < near2) return true;
-        }
+        if (!table.Next[slot].Alive) return false;
+        var p = table.Next[slot].Position;
+        var at = new Vector2(p.X, p.Z);
+        for (int i = 0; i < playerPos.Count; i++)
+            if (Vector2.DistanceSquared(at, playerPos[i]) < near2) return true;
         return false;
     }
+
+    public bool PlayerNear(int squadId)
+    {
+        if (playerPos.Count == 0 || world.Squads.Find(squadId) is not { } sq) return false;
+        var table = world.Characters;
+        float near2 = NearUnits * NearUnits;
+        if (!sq.Leader.IsNone && table.TryResolveNext(sq.Leader, out int ls) && NearSlot(ls, near2)) return true;
+        foreach (var id in sq.Members)
+            if (id != sq.Leader && table.TryResolveNext(id, out int s) && NearSlot(s, near2)) return true;
+        return false;
+    }
+
+    /// <summary>Releases cached item instance lists after a shelf step so stale items are not retained between restocks.</summary>
+    public void ClearStacks() => _stacks.Clear();
 
     public IReadOnlyList<FoodStack> FoodStacks(int squadId)
     {
