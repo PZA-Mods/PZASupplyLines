@@ -17,8 +17,18 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
 {
     public const float SpawnRing = 600f;
 
-    static readonly MethodInfo? Despawn = typeof(PopulationSystem).GetMethod(
-        "DespawnPlatoon", BindingFlags.Public | BindingFlags.Instance, [typeof(World), typeof(int)]);
+    static readonly MethodInfo? Despawn = typeof(PopulationSystem)
+        .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+        .FirstOrDefault(m =>
+        {
+            if (m.Name != "DespawnPlatoon" || m.ReturnType != typeof(bool)) return false;
+            var ps = m.GetParameters();
+            return ps.Length >= 2
+                && ps[0].ParameterType == typeof(World)
+                && ps[1].ParameterType == typeof(int)
+                && ps.Skip(2).All(p => p.HasDefaultValue);
+        });
+    static readonly ParameterInfo[]? DespawnParams = Despawn?.GetParameters();
 
     static readonly MethodInfo? SpawnPlatoonMethod = typeof(PopulationSystem)
         .GetMethods(BindingFlags.Public | BindingFlags.Instance)
@@ -38,14 +48,30 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
 
     public bool GiveBack(int platoonId)
     {
-        try { return CanGiveBack && Despawn!.Invoke(population, [world, platoonId]) is true; }
+        if (!CanGiveBack || DespawnParams is null) return false;
+        object?[] args = DespawnParams.Length == 2 ? [world, platoonId] : new object?[DespawnParams.Length];
+        if (DespawnParams.Length > 2)
+        {
+            args[0] = world;
+            args[1] = platoonId;
+            for (int i = 2; i < DespawnParams.Length; i++) args[i] = DespawnParams[i].DefaultValue;
+        }
+        try
+        {
+            bool ok = Despawn!.Invoke(population, args) is true;
+            if (ok) _defended.Remove(platoonId);
+            return ok;
+        }
         catch (Exception) { return false; }
     }
+
+    readonly List<int> _standingBuf = [];
 
     /// <summary>The living, free members of a loaded squad, its leader first.</summary>
     List<int> Standing(int platoonId)
     {
-        var slots = new List<int>();
+        var slots = _standingBuf;
+        slots.Clear();
         if (world.Platoons.Find(platoonId) is not { SquadId: >= 0 } p || world.Squads.Find(p.SquadId) is not { } squad) return slots;
         void Add(CharacterId id)
         {
@@ -84,8 +110,13 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
         if (lead >= 0) Guard(Standing(platoonId), lead);
     }
 
-    public bool Fighting(int platoonId) =>
-        Standing(platoonId).Any(s => world.Characters.Cold(s) is { InCombat: true, Medical: not { Incapacitated: true } });
+    public bool Fighting(int platoonId)
+    {
+        var slots = Standing(platoonId);
+        for (int i = 0; i < slots.Count; i++)
+            if (world.Characters.Cold(slots[i]) is { InCombat: true, Medical: not { Incapacitated: true } }) return true;
+        return false;
+    }
 
     /// <summary>One line per squad member: id, order, own task, in combat, place.</summary>
     public string Describe(int platoonId)
@@ -126,6 +157,7 @@ public sealed class EngineCaravanSquads(World world, PopulationData data, Popula
 
     public void Release(int platoonId)
     {
+        _defended.Remove(platoonId);
         StandDown(platoonId);
         PopulationSystem.HoldPlatoon(world, platoonId, false);
     }
