@@ -1,5 +1,7 @@
 // PZA's Supply Lines for Meitou: the ledger in a joined game (multiplayer). Author: PZA. Licence: GPLv3 or later.
 // Everything is read by name, so the mod compiles against and loads on a Meitou without multiplayer.
+using System.Collections.Concurrent;
+using System.Linq.Expressions;
 using System.Reflection;
 using Meitou.Game.Host;
 
@@ -8,12 +10,25 @@ namespace PZA.SupplyLines.Meitou;
 public static class LedgerRemote
 {
     const BindingFlags Members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+    static readonly ConcurrentDictionary<(Type Type, string Name), Func<object, object?>?> s_getters = [];
+
+    static Func<object, object?>? BuildGetter((Type Type, string Name) key)
+    {
+        var (t, name) = key;
+        var param = Expression.Parameter(typeof(object), "from");
+        var cast = Expression.Convert(param, t);
+        if (t.GetProperty(name, Members) is { GetMethod: not null } prop)
+            return Expression.Lambda<Func<object, object?>>(Expression.Convert(Expression.Property(cast, prop), typeof(object)), param).Compile();
+        if (t.GetField(name, Members) is { } field)
+            return Expression.Lambda<Func<object, object?>>(Expression.Convert(Expression.Field(cast, field), typeof(object)), param).Compile();
+        return null;
+    }
 
     static object? Read(object? from, string name)
     {
         if (from == null) return null;
-        var t = from.GetType();
-        return t.GetProperty(name, Members) is { } p ? p.GetValue(from) : t.GetField(name, Members)?.GetValue(from);
+        var getter = s_getters.GetOrAdd((from.GetType(), name), BuildGetter);
+        return getter?.Invoke(from);
     }
 
     /// <summary>A joined game: the player's session exists and is not the game's own world. A failed read = not joined.</summary>
@@ -43,9 +58,11 @@ public static class LedgerRemote
     {
         try
         {
-            return Read(Read(Read(player, "Session"), "CurrentSnapshot"), "Extras") is System.Collections.IEnumerable extras
-                ? extras.OfType<T>().FirstOrDefault()
-                : null;
+            if (Read(Read(Read(player, "Session"), "CurrentSnapshot"), "Extras") is not System.Collections.IEnumerable extras)
+                return null;
+            foreach (var item in extras)
+                if (item is T hit) return hit;
+            return null;
         }
         catch (Exception) { return null; }
     }

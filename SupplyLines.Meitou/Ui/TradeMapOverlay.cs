@@ -28,6 +28,15 @@ static class TradeMapSource
 
     static TradeMapSnapshot? s_all, s_known;
     static TownKnowledge[] s_towns = [];
+    static IReadOnlyList<TownKnowledge>? s_lastTownsRef;
+
+    static bool TownsEqual(TownKnowledge[] a, IReadOnlyList<TownKnowledge> b)
+    {
+        if (a.Length != b.Count) return false;
+        for (int i = 0; i < a.Length; i++)
+            if (!EqualityComparer<TownKnowledge>.Default.Equals(a[i], b[i])) return false;
+        return true;
+    }
 
     /// <summary>0.17.0: what the player may see: with "known places only", what lies between towns the player's side has found, and what it was told
     /// of. Asked every frame: made again only for a new snapshot or a new discovery. UI thread only.</summary>
@@ -35,8 +44,9 @@ static class TradeMapSource
     {
         var all = Current();
         if (all is null || towns is null || !settings.KnownPlacesOnly) return all;
-        if (!ReferenceEquals(all, s_all) || s_known is null || !s_towns.SequenceEqual(towns))
+        if (!ReferenceEquals(all, s_all) || s_known is null || (!ReferenceEquals(towns, s_lastTownsRef) && !TownsEqual(s_towns, towns)))
         {
+            s_lastTownsRef = towns;
             s_towns = [.. towns];
             var found = s_towns;
             (s_all, s_known) = (all, all.KnownOnly(site => TownSight.Knows(found, site)));
@@ -63,11 +73,15 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
         if (RouteLines.Available) RouteLines.Add(r, context => settings is { Enabled: true, MapRoutes: true } && admin?.Off != true ? TradeMapSource.Shown(settings, context.Snapshot.Towns) : null);
     }
 
+    TradeMapSnapshot? _lastSnap;
+    UiMapMarker[] _cachedMarkers = [];
+
     IEnumerable<UiMapMarker> BuildMarkers(UiMapContext context)
     {
         if (!settings.Enabled || !settings.MapCaravans || admin?.Off == true) return [];
         var snap = TradeMapSource.Shown(settings, context.Snapshot.Towns);
         if (snap == null || snap.Caravans.Length == 0) return [];
+        if (ReferenceEquals(snap, _lastSnap)) return _cachedMarkers;
 
         var list = new List<UiMapMarker>(snap.Caravans.Length);
         for (int i = 0; i < snap.Caravans.Length; i++)
@@ -91,7 +105,9 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
                 FromLevel: 0,
                 Scale: c.Treasure ? 1.0f : 0.65f));
         }
-        return list;
+        _lastSnap = snap;
+        _cachedMarkers = [.. list];
+        return _cachedMarkers;
     }
 }
 

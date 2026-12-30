@@ -67,8 +67,9 @@ public static class SupplyLedgerWindow
             PzaLayout.Button("btnClose", 0.79, 0.91, 0.18, 0.06, isDefault: true)));
 
     static bool s_saidServer;
+    static LedgerView? s_lastShown;
 
-    static void RefreshSnapshot()
+    static void RefreshSnapshot(bool force = false)
     {
         var player = PzaUi.Player;
         if (LedgerRemote.Joined(player))
@@ -79,13 +80,16 @@ public static class SupplyLedgerWindow
             return;
         }
         s_saidServer = false;
-        Show(EconomyApi.Active ? Build() : Empty("Supply Lines: inactive (start or load a game)", "No active world."));
+        if (!EconomyApi.Active) { Show(Empty("Supply Lines: inactive (start or load a game)", "No active world.")); return; }
+        Show((force ? Build() : LedgerPublisher.Current()) ?? Empty("Supply Lines: inactive (start or load a game)", "No active world."));
     }
 
     static LedgerView Empty(string header, string line) => new(header, [line], [line], [line], [line], [line], [line]);
 
     static void Show(LedgerView v)
     {
+        if (ReferenceEquals(v, s_lastShown)) return;
+        s_lastShown = v;
         s_header = v.Header;
         s_shortages = [.. v.Shortages];
         s_caravans = [.. v.Caravans];
@@ -293,6 +297,6 @@ public static class SupplyLedgerWindow
     static void OnEvent(MyGuiEvent e)
     {
         if (e.Action == "btnClose") Close();
-        else if (e.Action == "btnRefresh") { s_lastRefreshTick = 0; RefreshSnapshot(); }
+        else if (e.Action == "btnRefresh") { s_lastRefreshTick = 0; RefreshSnapshot(force: true); }
     }
 }
