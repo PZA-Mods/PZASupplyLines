@@ -99,7 +99,7 @@ public sealed class Refugees
         double bestCost = double.PositiveInfinity;
         foreach (var h in w.Nodes)
         {
-            if (ReferenceEquals(h, from) || h.IsPlayerBase || h.Besieged || h.Residents <= 0) continue;
+            if (ReferenceEquals(h, from) || h.IsPlayerBase || h.Asleep || h.Besieged || h.Residents <= 0) continue;
             if (!string.Equals(h.Holder.Faction, from.Holder.Faction, StringComparison.Ordinal)) continue;
             if (!(fedOf(h.Id) >= HomeFed) || Away(h.Id) > 0) continue;
             int own = h.Residents - Hosted(h.Id);
@@ -172,6 +172,30 @@ public sealed class Refugees
             moved += f.People;
         }
         return moved;
+    }
+
+    /// <summary>0.20.0: towns were counted again (a town changed hands): gives each place in <paramref name="residents"/> its new number and puts
+    /// the groups away on top, as <see cref="Reapply"/> does after a load. A group whose home no longer has the people is dropped: they stay
+    /// away for good. A player base hosting guests keeps its own count.</summary>
+    public void Rebase(SupplyWorld w, IReadOnlyDictionary<string, int> residents)
+    {
+        foreach (var (id, count) in residents) if (w.Find(id) is { } n) n.Residents = Math.Max(0, count);
+        for (int i = _flights.Count - 1; i >= 0; i--)
+        {
+            var f = _flights[i];
+            var home = w.Find(f.From);
+            var host = w.Find(f.To);
+            if (home == null || host == null) { _flights.RemoveAt(i); continue; }
+            bool counted = residents.ContainsKey(f.From), guest = residents.ContainsKey(f.To);
+            if (counted && home.Residents < f.People)
+            {
+                if (!guest) host.Residents = Math.Max(0, host.Residents - f.People);
+                _flights.RemoveAt(i);
+                continue;
+            }
+            if (counted) home.Residents -= f.People;
+            if (guest) host.Residents += f.People;
+        }
     }
 
     /// <summary>Everyone goes home now (the setting turned off). Returns the people moved.</summary>

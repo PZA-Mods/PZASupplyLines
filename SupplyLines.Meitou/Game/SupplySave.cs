@@ -67,6 +67,44 @@ public static class SupplySave
         }
     }
 
+    /// <summary>0.19.0: the starving towns (<see cref="FamineSaveSystem"/>); a missing or refused section starts every town as fed.</summary>
+    public static bool TryLoadFamine(FamineStore store, byte[]? bytes, Action<string>? log)
+    {
+        store.Homes.Reset();
+        store.Fed.Reset();
+        if (bytes == null || bytes.Length == 0) return false;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            store.Homes.Read(ms, store.Fed);
+            return true;
+        }
+        catch (InvalidDataException e)
+        {
+            log?.Invoke($"saved starving towns could not be read ({e.Message}): every town starts as fed");
+            return false;
+        }
+    }
+
+    /// <summary>0.17.0: a missing or damaged section only means no tips.</summary>
+    public static bool TryLoadTips(CaravanTips tips, byte[]? bytes, Action<string>? log)
+    {
+        tips.Reset();
+        if (bytes == null || bytes.Length == 0) return false;
+        try
+        {
+            using var ms = new MemoryStream(bytes, writable: false);
+            tips.Read(ms);
+            return true;
+        }
+        catch (InvalidDataException e)
+        {
+            tips.Reset();
+            log?.Invoke($"saved caravan tips could not be read ({e.Message}): starting with none");
+            return false;
+        }
+    }
+
     /// <summary>0.14.0: applies the towns' prosperity (<see cref="ProsperitySaveSystem"/>); a refused one logs one line and starts at "steady".</summary>
     public static bool TryLoadProsperity(Prosperity towns, byte[]? bytes, Action<string>? log)
     {

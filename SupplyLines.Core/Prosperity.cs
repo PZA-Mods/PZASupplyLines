@@ -25,7 +25,7 @@ public sealed class Prosperity
     /// <summary>Settlements only: a main town, a player base, or a place that makes something (a farm, a mine, a shop that restocks). Ruins, labs,
     /// robot garrisons and beast towers have people in the game's data but no trade of their own: they all sat at "failing" for good, 39 of the
     /// 42 failing places on the real map on day 40.</summary>
-    public static bool Counts(Node n) => n.Kind != PlaceKind.Lair && !n.Holder.Fauna && n.Residents > 0
+    public static bool Counts(Node n) => n.Kind != PlaceKind.Lair && !n.Holder.Fauna && (n.Residents > 0 || n.Counted is { Guards: > 0 })
         && (n.Kind == PlaceKind.Base || n.IsPlayerBase || Array.Exists(n.Make, m => m > 0));
 
     /// <summary>After the world stepped <paramref name="hours"/>.</summary>

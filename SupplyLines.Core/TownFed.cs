@@ -4,8 +4,8 @@ namespace PZA.SupplyLines;
 
 /// <summary>
 /// Each place's fed share over about the last day: an exponential average (time constant <see cref="WindowHours"/>) of each step's
-/// 1 - (hunger added) / (food needed), from the world's own Hunger counter. 1 = ate all it needed. Not saved: a loaded game starts at 1 and
-/// settles within a day.
+/// 1 - (hunger added) / (food needed), from the world's own Hunger counter. 1 = ate all it needed. Saved with the famine homes since 0.19.0; a place not
+/// in the save starts at 1 and settles within a day.
 /// </summary>
 public sealed class TownFed
 {
@@ -27,9 +27,10 @@ public sealed class TownFed
         double k = 1 - Math.Exp(-hours / WindowHours);
         foreach (var n in w.Nodes)
         {
-            double need = w.FoodNeed(n) * hours / 24;
+            double need = w.EatsPerDay(n) * hours / 24;
             if (!(need > 0) || !double.IsFinite(n.Hunger)) continue;
             if (!_byNode.TryGetValue(n.Id, out var p)) { _byNode[n.Id] = (n.Hunger, 1); continue; }
+            if (double.IsNaN(p.Hunger)) { _byNode[n.Id] = (n.Hunger, p.Fed); continue; }
             double fed = Math.Clamp(1 - (n.Hunger - p.Hunger) / need, 0, 1);
             _byNode[n.Id] = (n.Hunger, p.Fed + k * (fed - p.Fed));
         }
@@ -37,6 +38,17 @@ public sealed class TownFed
 
     /// <summary>The place's fed share (1 when unknown).</summary>
     public double Fed(string? nodeId) => nodeId != null && _byNode.TryGetValue(nodeId, out var p) ? p.Fed : 1;
+
+    /// <summary>The places fed less than <paramref name="share"/>, by id.</summary>
+    public IEnumerable<(string Id, double Fed)> Below(double share) =>
+        _byNode.Where(p => p.Value.Fed < share).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => (p.Key, p.Value.Fed));
+
+    /// <summary>After a load: the saved shares, the rest fed. The next step only takes each place's hunger counter as its start.</summary>
+    public void Restore(IReadOnlyDictionary<string, double> shares)
+    {
+        _byNode.Clear();
+        foreach (var (id, fed) in shares) _byNode[id] = (double.NaN, fed);
+    }
 
     /// <summary>The hunger level for a town fed <paramref name="fed"/>: null (the game's own rule) when fed enough, else linear from
     /// <see cref="MaxLevel"/> at <see cref="FullFed"/> down to <see cref="LowLevel"/> at <see cref="LowFed"/> and below.</summary>

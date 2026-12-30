@@ -114,6 +114,29 @@ public sealed class RoadGraph
         return null;
     }
 
+    /// <summary>0.19.2: every place <see cref="FindPath"/> finds a way to from <paramref name="from"/> (never itself), in one search.</summary>
+    public HashSet<string> Reachable(string from, Func<string, bool> canPass, SupplyConfig cfg, double maxCost)
+    {
+        var dist = new Dictionary<string, double>(StringComparer.Ordinal) { [from] = 0 };
+        var pq = new PriorityQueue<string, double>();
+        pq.Enqueue(from, 0);
+        while (pq.TryDequeue(out var u, out var d))
+        {
+            if (d > dist[u]) continue;
+            foreach (var e in Neighbors(u))
+            {
+                string v = e.Other(u);
+                double nd = d + e.Cost * (1.0 + cfg.RiskCostFactor * Risk(e, cfg)) + Math.Max(0, e.Toll);
+                if (!(nd <= maxCost && nd < dist.GetValueOrDefault(v, double.PositiveInfinity)) || !canPass(v)) continue;
+                dist[v] = nd;
+                pq.Enqueue(v, nd);
+            }
+        }
+        var found = dist.Keys.ToHashSet(StringComparer.Ordinal);
+        found.Remove(from);
+        return found;
+    }
+
     static (string, string) Key(string a, string b) =>
         StringComparer.Ordinal.Compare(a, b) <= 0 ? (a, b) : (b, a);
 }

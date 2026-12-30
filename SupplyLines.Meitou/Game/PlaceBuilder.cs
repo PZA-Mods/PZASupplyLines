@@ -29,7 +29,8 @@ public sealed record PlaceSpec(
     bool HasSmithy,
     bool MakesContraband,
     double X = 0,
-    double Z = 0);
+    double Z = 0,
+    bool Taken = false);   // 0.16.0: the game has put another version of the town in its place (a new holder)
 
 /// <summary>
 /// Converts <see cref="PlaceSpec"/>s into core <see cref="Node"/>s by design section 2's rules (pure, no engine dependency).
@@ -65,6 +66,7 @@ public static class PlaceBuilder
         var nodes = new List<Node>();
         var food = new List<(Node Node, List<Good> Farm, List<Good> Shop, double Need)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var quiet = new List<(Node Node, bool Taken)>();
         foreach (var s in specs)
         {
             if (string.IsNullOrWhiteSpace(s.InstanceId)) continue;
@@ -115,7 +117,7 @@ public static class PlaceBuilder
                 if (s.HasIronMine) node.Make[(int)Good.Iron] = 2.0;
                 else if (kind == PlaceKind.Base) node.Make[(int)Good.Iron] = 0.2;
 
-                if (s.HasStoneQuarry) node.Make[(int)Good.Materials] = 2.0;
+                if (s.HasStoneQuarry) node.Make[(int)Good.Materials] = QuarryRate;
                 else if (kind == PlaceKind.Base) node.Make[(int)Good.Materials] = 0.5;
 
                 // Arms: smithy turns up to 1.0 iron/day into arms (Shek x2 via Profile.ArmsMult)
@@ -126,17 +128,51 @@ public static class PlaceBuilder
             }
 
             nodes.Add(node);
+            if (!node.HasWork && (s.TownType == (int)TownType.Ruins || profile.Fauna)) quiet.Add((node, s.Taken));
         }
-        if (cfg.Regions) Regionalize(food, cfg, reach?.Invoke(nodes));
+        // 0.16.0: labs, libraries, robot garrisons and beast towers sleep (Node.Workless). Not raider camps: they live on what they carry home.
+        foreach (var (node, taken) in quiet) node.Workless = !(taken && HasWork(nodes, node.Holder));
+        var canReach = reach?.Invoke(nodes);
+        if (cfg.Regions) Regionalize(food, cfg, canReach);
+        MatchMaterials(nodes, cfg, canReach);
         return nodes;
     }
+
+    /// <summary>0.16.0: materials made to match use (<see cref="SupplyConfig.MaterialsLocalShare"/>).</summary>
+    static void MatchMaterials(List<Node> nodes, SupplyConfig cfg, Func<Node, Node, bool>? canReach)
+    {
+        static double Num(double v, double max) => double.IsFinite(v) ? Math.Clamp(v, 0, max) : 1;
+        double local = Num(cfg.MaterialsLocalShare, 1), surplus = Num(cfg.MaterialsSurplus, 10), own = Num(cfg.MaterialsOwnMult, 10);
+        double reach2 = cfg.MaxRouteCost * cfg.MaxRouteCost;
+        const int M = (int)Good.Materials;
+        var quarries = nodes.Where(n => n.Make[M] >= QuarryRate).ToList();
+        var cut = quarries.ToDictionary(q => q, q => own * Use(q));
+        foreach (var n in nodes)
+        {
+            double use = Use(n);
+            if (!(use > 0) || !double.IsFinite(use) || !n.HasWork || cut.ContainsKey(n)) continue;
+            var from = quarries.Where(q => q.Holder.Bloc == n.Holder.Bloc && Sq(q.X - n.X) + Sq(q.Z - n.Z) <= reach2)
+                .OrderBy(q => Sq(q.X - n.X) + Sq(q.Z - n.Z)).FirstOrDefault(q => canReach == null || canReach(q, n));
+            if (from != null) cut[from] += (1 - local) * use * surplus;
+            n.Make[M] = Math.Max(n.Make[M], from == null ? use : local * use);
+        }
+        foreach (var (q, total) in cut) if (double.IsFinite(total)) q.Make[M] = Math.Max(q.Make[M], total);
+
+        double Use(Node n) => cfg.CivMaterials * n.Residents;
+    }
+
+    const double QuarryRate = 2.0;
+
+    /// <summary>0.16.0: the holder runs a working place somewhere, so a ruin it takes joins its economy.</summary>
+    public static bool HasWork(IEnumerable<Node> nodes, Profile holder) =>
+        !holder.Fauna && !string.IsNullOrEmpty(holder.Faction) && nodes.Any(n => n.Holder.Faction == holder.Faction && n.HasWork);
 
     /// <summary>Points of the region pass, counted so a run can show it fired.</summary>
     public static int LastFedTowns, LastSources, LastMarketFactions, LastCutOff;
 
     /// <summary>
     /// 0.10 (regions): farms feed the towns of their faction within a caravan's reach. Sources are a faction's farming places, or, for a
-    /// faction with none, its bases with a food shop (the capital supplies the kingdom). Each other eating place of the faction whose people
+    /// faction with none its people eat from, its bases with a food shop (the capital supplies the kingdom). Each other eating place of the faction whose people
     /// eat a line its nearest source in reach makes restocks only <see cref="SupplyConfig.RegionLocalShare"/> of its need itself (in its own
     /// shop lines; nothing without a shop), and that source grows the rest (all of it for a place without a shop) times
     /// <see cref="SupplyConfig.RegionSurplus"/> (<see cref="Node.Feeds"/>).
@@ -155,6 +191,9 @@ public static class PlaceBuilder
         {
             var all = group.ToList();
             var sources = all.Where(f => f.Farm.Count > 0).ToList();
+            // 0.20.0: a farm whose crop none of the holder's other people eat (the Shek taking a wheat farm) feeds nobody, so it does not stand in
+            // for the market towns that did
+            if (!sources.Any(x => all.Any(t => !ReferenceEquals(t.Node, x.Node) && x.Farm.Any(t.Node.Culture.Eats)))) sources.Clear();
             bool market = sources.Count == 0;
             if (market) sources = all.Where(f => f.Node.Kind == PlaceKind.Base && f.Shop.Count > 0).ToList();
             if (sources.Count == 0) continue;
@@ -203,6 +242,15 @@ public static class PlaceReader
 {
     const int CraftingBenchFunction = 10;
 
+    /// <summary>The game's records already looked up. They never change in a running world, so a world keeps one for its next readings.</summary>
+    public sealed class ReadCache
+    {
+        internal readonly Dictionary<string, MachineData?> Machines = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Good[]> Vendors = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, SquadTemplate?> Squads = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, (SquadTemplate Squad, double Size)?> Sizes = new(StringComparer.Ordinal);
+    }
+
     /// <summary>Who holds a town: its current version's faction; for a nest, its first resident squad's spawn faction.</summary>
     public static string? HolderOf(PopulationData data, TownSite s)
     {
@@ -250,16 +298,15 @@ public static class PlaceReader
     }
 
     /// <summary>Reads every placed town in <paramref name="data"/> into <see cref="PlaceSpec"/>s and returns a name lookup by node id.</summary>
-    public static (List<PlaceSpec> Specs, Dictionary<string, string> Names) Read(PopulationData data, ItemCatalog catalog)
+    public static (List<PlaceSpec> Specs, Dictionary<string, string> Names) Read(PopulationData data, ItemCatalog catalog, ReadCache? cache = null)
     {
+        cache ??= new ReadCache();
         var fauna = FaunaFactions(data);
         var specs = new List<PlaceSpec>(data.Sites.Count);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
 
         // Cache MachineData and VendorList lookups so 300 towns read in a few milliseconds
-        var machineCache = new Dictionary<string, MachineData?>(StringComparer.Ordinal);
-        var vendorCache = new Dictionary<string, VendorList?>(StringComparer.Ordinal);
-        var squadCache = new Dictionary<string, SquadTemplate?>(StringComparer.Ordinal);
+        var (machineCache, vendorCache, squadCache) = (cache.Machines, cache.Vendors, cache.Squads);
 
         MachineData? GetMachine(string buildingId)
         {
@@ -269,10 +316,11 @@ public static class PlaceReader
             return m;
         }
 
-        VendorList? GetVendor(string vendorId)
+        Good[] GetVendor(string vendorId)                                    // the goods the shop list names, each once
         {
             if (vendorCache.TryGetValue(vendorId, out var v)) return v;
-            v = data.Db.Find(vendorId) is { Type: FcsRecordType.VendorList } rec ? VendorList.From(data.Db, rec) : null;
+            v = data.Db.Find(vendorId) is { Type: FcsRecordType.VendorList } rec
+                ? [.. VendorList.From(data.Db, rec).Entries.Select(e => catalog.Classify(e.Id)).OfType<Good>().Distinct()] : [];
             vendorCache[vendorId] = v;
             return v;
         }
@@ -330,7 +378,7 @@ public static class PlaceReader
 
             // 2. People, counted as the game spawns them (0.9.1: the old average of a link's two numbers counted about 4x too many), and the
             //    resident / bar / default squads' shop lists
-            var (residents, soldiers) = People(data, site);
+            var (residents, soldiers) = People(data, site, cache);
             void ReadSquadLinks(IReadOnlyList<RecordLink> links, bool forceCivilian)
             {
                 foreach (var link in links)
@@ -341,12 +389,9 @@ public static class PlaceReader
                     if (sq.BuildingDesignation is 2 or 5) hasSmithy = true;
                     foreach (var vLink in sq.Vendors)
                     {
-                        var vl = GetVendor(vLink.Id);
-                        if (vl == null) continue;
-                        foreach (var entry in vl.Entries)
+                        foreach (var g in GetVendor(vLink.Id))
                         {
-                            var g = catalog.Classify(entry.Id);
-                            if (g is { } fg && Goods.IsFood(fg)) shopFood.Add(fg);
+                            if (Goods.IsFood(g)) shopFood.Add(g);
                             else if (g == Good.Arms) hasSmithy = true;
                             else if (g == Good.Contraband && !contrabandIllegal) makesContraband = true;
                         }
@@ -357,7 +402,7 @@ public static class PlaceReader
             ReadSquadLinks(site.Town.Residents, forceCivilian: false);
             ReadSquadLinks(site.Town.BarSquads, forceCivilian: true);
             ReadSquadLinks(site.Town.DefaultResident, forceCivilian: false);
-            foreach (var g in TownShopFood(data, catalog, site, GetSquad, GetVendor)) shopFood.Add(g);
+            foreach (var g in TownShopFood(data, site, GetSquad, GetVendor)) shopFood.Add(g);
 
             string nodeId = $"town:{site.InstanceId}";
             names[nodeId] = site.Record.Name;
@@ -377,7 +422,8 @@ public static class PlaceReader
                 hasSmithy,
                 makesContraband,
                 site.Position.X,
-                site.Position.Z));
+                site.Position.Z,
+                site.Replacement != null));
         }
 
         return (specs, names);
@@ -389,7 +435,7 @@ public static class PlaceReader
     /// (<see cref="ShopFiller.VendorLinks"/>). Before, only the town record's own lists were read, so a town whose shopkeepers come from its
     /// faction (Mongrel, Squin) counted as having no food shop.
     /// </summary>
-    static HashSet<Good> TownShopFood(PopulationData pop, ItemCatalog catalog, TownSite site, Func<string, SquadTemplate?> squad, Func<string, VendorList?> vendor)
+    static HashSet<Good> TownShopFood(PopulationData pop, TownSite site, Func<string, SquadTemplate?> squad, Func<string, Good[]> vendor)
     {
         var food = new HashSet<Good>();
         int fi = site.Town.Faction is { } fid ? pop.FactionIndex(fid) : -1;
@@ -400,9 +446,8 @@ public static class PlaceReader
         {
             if (squad(e.Id) is not { IsTrader: true } sq) continue;
             foreach (var link in ShopFiller.VendorLinks(sq, record))
-                if (vendor(link.Id) is { } list)
-                    foreach (var entry in list.Entries)
-                        if (catalog.Classify(entry.Id) is { } g && Goods.IsFood(g)) food.Add(g);
+                foreach (var g in vendor(link.Id))
+                    if (Goods.IsFood(g)) food.Add(g);
         }
         return food;
     }
@@ -412,7 +457,7 @@ public static class PlaceReader
     /// SquadFactory.ExpectedSize): v0 squads of each resident entry (the faction's then the town's, the first of a template wins), the expected
     /// number of bar squads, each squad its expected size. Residents and bar patrons are civilians; resident military squads are soldiers.
     /// </summary>
-    public static (int Residents, int Soldiers) People(PopulationData pop, TownSite site)
+    public static (int Residents, int Soldiers) People(PopulationData pop, TownSite site, ReadCache? cache = null)
     {
         var town = site.Town;
         int fi = town.Faction is { } fid ? pop.FactionIndex(fid) : -1;
@@ -424,9 +469,14 @@ public static class PlaceReader
 
         void Add(string id, double squads, bool bar)
         {
-            if (!(squads > 0) || pop.Db.Find(id) is not { } rec || !SquadFactory.IsTemplate(rec)) return;
-            var sq = SquadTemplate.From(rec);
-            double people = squads * SquadFactory.ExpectedSize(sq, 1f);
+            if (!(squads > 0)) return;
+            if (cache == null || !cache.Sizes.TryGetValue(id, out var known))
+            {
+                known = pop.Db.Find(id) is { } rec && SquadFactory.IsTemplate(rec) && SquadTemplate.From(rec) is var t ? (t, SquadFactory.ExpectedSize(t, 1f)) : null;
+                if (cache != null) cache.Sizes[id] = known;
+            }
+            if (known is not var (sq, size)) return;
+            double people = squads * size;
             if (!(people > 0) || !double.IsFinite(people)) return;
             // BuildingDesignation: 2 = Barracks, 5 = Police/Armoury, 8 = HQ, 10 = Prison/Cage
             bool military = !bar && !sq.IsTrader && (sq.RoamingMilitary || sq.BuildingDesignation is 2 or 5 or 8 or 10);

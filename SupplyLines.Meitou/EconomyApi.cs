@@ -12,8 +12,11 @@ public static class EconomyApi
     /// <summary>2 (0.10.0): <see cref="GoodOf"/>. 3 (0.10.1): <see cref="Ruins"/>, (0.10.2) <see cref="Fed"/>. 4 (0.11.2): <see cref="FindNodeByName"/>, <see cref="AddTreasury"/>, <see cref="RecordEvent"/>.
     /// 5 (0.14.0): <see cref="Prosperity"/>, <see cref="ProsperityScore"/>, both in <see cref="Nodes"/>; Loot and Total in <see cref="Caravans"/>; news keys loot_home, loot_lost.
     /// 6 (0.15.0): <see cref="TownPrice"/>.
-    /// 7 (0.15.3): Place, OtherPlace and FactionName in <see cref="News"/>.</summary>
-    public const int Version = 7;
+    /// 7 (0.15.3): Place, OtherPlace and FactionName in <see cref="News"/>.
+    /// 8 (0.16.0): <see cref="FoodDays"/>; Active in <see cref="Nodes"/> (false: no work there, asleep).
+    /// 9 (0.17.1): <see cref="CaravanWord"/>.
+    /// 10 (0.18.0): Residents, Guards and CountedFrom in <see cref="Nodes"/> ("fiefdom": a player town whose goods and people are really counted, "": Supply Lines' own).</summary>
+    public const int Version = 10;
     public const string CaravanTagPrefix = "pza.supply:";
 
     static SupplyWorld? s_world;
@@ -24,6 +27,7 @@ public static class EconomyApi
     static Prosperity? s_towns;
     static Func<bool>? s_enabled;
     static Func<string, string?>? s_factionName;
+    static Func<string, string?>? s_caravanWord;
     static volatile string? s_bankSummary;
     static volatile TradeMapSnapshot? s_map;
     static long s_generation;
@@ -36,6 +40,9 @@ public static class EconomyApi
 
     /// <summary>0.12.0: optional one-line bank summary read from <c>CatsAndBanking.BankingApi</c> v1 when installed; null otherwise.</summary>
     internal static string? BankSummary => s_bankSummary;
+
+    /// <summary>0.18.0: the ledger's line for a player town that is counted for real; null for any other place.</summary>
+    internal static string? CountedLine(string node) => s_world?.Find(node)?.Counted is { } c ? Strings.CountedTown(c) : null;
 
     internal static void PublishMap(TradeMapSnapshot? snapshot) => s_map = snapshot;
     internal static void PublishBank(string? summary) => s_bankSummary = summary;
@@ -50,6 +57,7 @@ public static class EconomyApi
         s_towns = null;
         s_enabled = null;
         s_factionName = null;
+        s_caravanWord = null;
         s_bankSummary = null;
         s_map = null;
         return ++s_generation;
@@ -57,7 +65,7 @@ public static class EconomyApi
 
     internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null,
         RuinRebuilder? rebuilder = null, TownFed? fed = null, Func<bool>? isEnabled = null, Prosperity? towns = null,
-        Func<string, string?>? factionName = null)
+        Func<string, string?>? factionName = null, Func<string, string?>? caravanWord = null)
     {
         s_world = world;
         s_names = names;
@@ -67,7 +75,25 @@ public static class EconomyApi
         s_towns = world == null ? null : towns;
         s_enabled = world == null ? null : isEnabled;
         s_factionName = world == null ? null : factionName;
+        s_caravanWord = world == null ? null : caravanWord;
         if (world == null) { s_map = null; s_bankSummary = null; }
+    }
+
+    /// <summary>v9 (0.17.1): what somebody in the town tells the player's squad of a caravan on its way to a place the squad has not found; ""
+    /// when there is no such word. Not a read: the caravan is on the World Map from then on, and the town has no more word for a day (shared
+    /// with the tips of its traders). So call it only at the moment the line is said, from the game thread. "" with the tips switched off.</summary>
+    public static string CaravanWord(string? node)
+    {
+        try { return node != null && Enabled && s_caravanWord is { } word ? word(node) ?? "" : ""; }
+        catch (Exception) { return ""; }
+    }
+
+    /// <summary>v8 (0.16.0): days of food left at what the place eats now (a siege raises that and stops foraging, so it can reach 0). -1 when
+    /// not known: no such place, nobody eating there, asleep, or Supply Lines off. Never read -1 as hunger.</summary>
+    public static double FoodDays(string? node)
+    {
+        try { return s_world is { } w && Active && w.Find(node) is { } n ? w.FoodDays(n) : -1; }
+        catch (Exception) { return -1; }
     }
 
     /// <summary>v3 (0.10.2): the place's fed share over about the last day (1 = ate all it needed; 1 when unknown or off).</summary>
@@ -93,7 +119,7 @@ public static class EconomyApi
     }
 
     /// <summary>
-    /// v3 (0.10.1): faction-held ruins being rebuilt: Node, Name, Holder, RuinedLeft (buildings still ruined), Repaired (since the world
+    /// v3 (0.10.1): held places whose broken buildings are being repaired: Node, Name, Holder, RuinedLeft (buildings still ruined), Repaired (since the world
     /// started), Materials (on hand), MaterialsPerBuilding, NextRepairHours (0 = as soon as it has the materials), Rebuilt (became a working
     /// settlement). Empty when off.
     /// </summary>
@@ -106,7 +132,7 @@ public static class EconomyApi
             foreach (var (id, p) in rb.Progress)
             {
                 if (w.Find(id) is not { } n) continue;
-                double next = p.Repaired > 0 ? Math.Max(0, p.LastRepairHour + rb.CooldownHours - w.Hours) : 0;
+                double next = rb.HoursToNext(id, w.Hours);
                 list.Add(new Dictionary<string, object>
                 {
                     ["Node"] = id,
@@ -275,9 +301,13 @@ public static class EconomyApi
                     ["Kind"] = n.Kind.ToString().ToLowerInvariant(),
                     ["Holder"] = n.Holder.Faction,
                     ["Besieged"] = n.Besieged,
+                    ["Active"] = !n.Asleep,
                     ["Treasury"] = n.Treasury,
                     ["ShopPurseMult"] = w.ShopPurseMultiplier(n),
                     ["IsPlayerBase"] = n.IsPlayerBase,
+                    ["CountedFrom"] = n.Counted != null ? "fiefdom" : "",
+                    ["Residents"] = n.Residents,
+                    ["Guards"] = n.Soldiers,
                     ["X"] = n.X,
                     ["Z"] = n.Z,
                     ["food"] = w.AllowedFood(n),

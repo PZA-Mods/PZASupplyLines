@@ -101,12 +101,9 @@ public sealed class ItemCatalog
             foreach (var line in Goods.Food)
             {
                 if (!_edibleByLine.TryGetValue(line, out var foods) || foods.Count == 0) continue;
-                bool allForbidden = true;
-                foreach (var foodId in foods)
-                {
-                    if (!forbidden.Contains(foodId)) { allForbidden = false; break; }
-                }
-                if (allForbidden) noEat.Add(line);
+                // 0.19.2: more than half of the line's foods, not all of them. An overhaul adds dozens of foods, and one it forgot to ban gave
+                // a people the whole line back (UWE: 46 of 46 cultures ate everything). The base game's cultures read the same either way.
+                if (2 * foods.Count(forbidden.Contains) > foods.Count) noEat.Add(line);
             }
         }
 
@@ -232,25 +229,22 @@ public sealed class ItemCatalog
             }
         }
 
-        // Fixed-point over refineries: outputs whose non-water inputs are all Materials -> Materials; all Iron -> Iron.
+        // Fixed point over refineries: an item is Iron or Materials when every recipe for it is made only of those (iron wins a mix, as in steel
+        // from iron plates and coal). 0.19.2: every recipe, not any one: an overhaul that also makes fuel from coal had fuel sorted as Materials.
+        var recipes = machines
+            .Where(m => m.Function == MachineData.RefineryFunction && !string.IsNullOrEmpty(m.OutputItem) && byId.ContainsKey(m.OutputItem))
+            .Select(m => (Out: m.OutputItem!, In: m.InputItems.Where(i => !waterIds.Contains(i)).ToList()))
+            .GroupBy(m => m.Out, StringComparer.Ordinal).Select(g => (Out: g.Key, Recipes: g.Select(x => x.In).ToList())).ToList();
         bool changed = true;
         for (int pass = 0; changed && pass < MaxRecipeDepth; pass++)
         {
             changed = false;
-            foreach (var m in machines)
+            foreach (var (made, ways) in recipes)
             {
-                if (m.Function != MachineData.RefineryFunction || string.IsNullOrEmpty(m.OutputItem)) continue;
-                if (!byId.ContainsKey(m.OutputItem) || result.ContainsKey(m.OutputItem)) continue;
-                Good? common = null;
-                bool valid = false;
-                foreach (var inp in m.InputItems)
-                {
-                    if (waterIds.Contains(inp)) continue;
-                    if (!result.TryGetValue(inp, out var ig) || ig is not (Good.Materials or Good.Iron)) { valid = false; break; }
-                    if (common == null) { common = ig; valid = true; }
-                    else if (common != ig) { valid = false; break; }
-                }
-                if (valid && common is { } g) { result[m.OutputItem] = g; changed = true; }
+                if (result.ContainsKey(made)) continue;
+                if (ways.Any(w => w.Count == 0 || w.Any(i => !result.TryGetValue(i, out var ig) || ig is not (Good.Materials or Good.Iron)))) continue;
+                result[made] = ways.Any(w => w.Any(i => result[i] == Good.Iron)) ? Good.Iron : Good.Materials;
+                changed = true;
             }
         }
 
@@ -280,6 +274,8 @@ public sealed class ItemCatalog
         foreach (var m in machines)
             if (m.Function == MachineData.RefineryFunction && !string.IsNullOrEmpty(m.OutputItem))
                 refinedIntermediates.Add(m.OutputItem);
+        // 0.19.2: milled means through something refined that is not a food itself (flour), not through a cooked dish (chopped carrots)
+        var milled = refinedIntermediates.Where(i => !edibleFoods.Contains(i) && !rawMeats.Contains(i)).ToHashSet(StringComparer.Ordinal);
 
         var cropToFoods = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var cropHasIntermediate = new HashSet<string>(StringComparer.Ordinal);
@@ -287,7 +283,7 @@ public sealed class ItemCatalog
         foreach (var foodId in edibleFoods)
         {
             var visited = new HashSet<string>(StringComparer.Ordinal);
-            CollectCrops(foodId, byId, farmOutputs, refinedIntermediates, visited, 0, viaIntermediate: false, (crop, via) =>
+            CollectCrops(foodId, byId, farmOutputs, milled, visited, 0, viaIntermediate: false, (crop, via) =>
             {
                 usedInFood.Add(crop);
                 if (via) cropHasIntermediate.Add(crop);
@@ -295,6 +291,12 @@ public sealed class ItemCatalog
                 set.Add(foodId);
             });
         }
+
+        // 0.19.2: and through a refinery whose flour a food uses, when the flour's own recipe names other crops (barley in multi-grain mix)
+        foreach (var m in machines)
+            if (m.Function == MachineData.RefineryFunction && m.OutputItem is { } flour && milled.Contains(flour)
+                && edibleFoods.Any(f => UsesIngredient(f, flour, byId, new HashSet<string>(StringComparer.Ordinal), 0)))
+                foreach (var crop in m.InputItems) if (usedInFood.Contains(crop)) cropHasIntermediate.Add(crop);
 
         // Map each food crop to one of {Grain, Rice, Cactus, Fruit} using only the game's recipe & culture structure.
         var cropLines = AssignCropLines(usedInFood, cropHasIntermediate, cropToFoods, cultures);
@@ -393,6 +395,10 @@ public sealed class ItemCatalog
         }
     }
 
+    /// <summary>The base game's four food crops: wheatstraw, greenfruit, cactus and riceweed. Fruit first, so it wins a tie.</summary>
+    static readonly (string Id, Good Line)[] BaseCrops =
+        [("1913-gamedata.base", Good.Grain), ("42309-changes_otto.mod", Good.Fruit), ("42304-changes_otto.mod", Good.Cactus), ("42307-changes_otto.mod", Good.Rice)];
+
     /// <summary>
     /// Maps discovered food crops to {Grain, Rice, Cactus, Fruit} using only structural signals:
     ///   - Grain: a crop milled through a refinery intermediate (e.g. Wheatstraw -> Strawflour -> Bread).
@@ -409,6 +415,32 @@ public sealed class ItemCatalog
         var map = new Dictionary<string, Good>(StringComparer.Ordinal);
         var remaining = crops.OrderBy(x => x, StringComparer.Ordinal).ToList();
         if (remaining.Count == 0) return map;
+
+        // 0.19.2: with all four of the base game's crops there, they keep their own lines, and each crop a mod adds joins them: milled ones are
+        // Grain, the others go with the base crop that most of the same peoples refuse (Fruit when nobody refuses it). The rules below, made for
+        // four crops, put UWE's wheat with cactus and its greenfruit with rice.
+        if (BaseCrops.All(b => crops.Contains(b.Id)))
+        {
+            foreach (var (id, line) in BaseCrops) map[id] = line;
+            foreach (var crop in remaining.Where(x => !map.ContainsKey(x)).ToList())
+                map[crop] = cropHasIntermediate.Contains(crop) ? Good.Grain : Nearest(crop);
+            return map;
+        }
+
+        Good Nearest(string crop)
+        {
+            var no = cultures.Where(c => c.Forbidden.Contains(crop)).ToList();
+            Good best = Good.Fruit;
+            double most = 0;
+            foreach (var (id, line) in BaseCrops)
+            {
+                if (line == Good.Grain) continue;
+                int both = no.Count(c => c.Forbidden.Contains(id)), either = no.Count + cultures.Count(c => c.Forbidden.Contains(id)) - both;
+                double like = either == 0 ? 0 : both / (double)either;
+                if (like > most) { most = like; best = line; }
+            }
+            return best;
+        }
 
         bool CultureForbidsCrop(CultureSpec c, string crop)
         {

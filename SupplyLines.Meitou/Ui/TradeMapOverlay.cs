@@ -12,6 +12,7 @@ using HarmonyLib;
 using Meitou.Data.Ui;
 using Meitou.Game.Ui;
 using Meitou.Modding;
+using Meitou.Simulation.Player;
 using PZA.MeitouUi;
 
 namespace PZA.SupplyLines.Meitou.Ui;
@@ -23,6 +24,24 @@ static class TradeMapSource
     {
         var player = PzaUi.Player;
         return LedgerRemote.Joined(player) ? LedgerRemote.MapFrom(player) : EconomyApi.MapSnapshot;
+    }
+
+    static TradeMapSnapshot? s_all, s_known;
+    static TownKnowledge[] s_towns = [];
+
+    /// <summary>0.17.0: what the player may see: with "known places only", what lies between towns the player's side has found, and what it was told
+    /// of. Asked every frame: made again only for a new snapshot or a new discovery. UI thread only.</summary>
+    public static TradeMapSnapshot? Shown(SupplySettings settings, IReadOnlyList<TownKnowledge>? towns)
+    {
+        var all = Current();
+        if (all is null || towns is null || !settings.KnownPlacesOnly) return all;
+        if (!ReferenceEquals(all, s_all) || s_known is null || !s_towns.SequenceEqual(towns))
+        {
+            s_towns = [.. towns];
+            var found = s_towns;
+            (s_all, s_known) = (all, all.KnownOnly(site => TownSight.Knows(found, site)));
+        }
+        return s_known;
     }
 }
 
@@ -41,13 +60,13 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
     public void Register(UiRegistration r)
     {
         r.AddMapMarkers(BuildMarkers);
-        if (RouteLines.Available) RouteLines.Add(r, () => settings is { Enabled: true, MapRoutes: true } && admin?.Off != true ? TradeMapSource.Current() : null);
+        if (RouteLines.Available) RouteLines.Add(r, context => settings is { Enabled: true, MapRoutes: true } && admin?.Off != true ? TradeMapSource.Shown(settings, context.Snapshot.Towns) : null);
     }
 
     IEnumerable<UiMapMarker> BuildMarkers(UiMapContext context)
     {
         if (!settings.Enabled || !settings.MapCaravans || admin?.Off == true) return [];
-        var snap = TradeMapSource.Current();
+        var snap = TradeMapSource.Shown(settings, context.Snapshot.Towns);
         if (snap == null || snap.Caravans.Length == 0) return [];
 
         var list = new List<UiMapMarker>(snap.Caravans.Length);
@@ -98,18 +117,18 @@ static class RouteLines
     }
 
     /// <summary>Registers the routes; <paramref name="current"/> gives the snapshot to draw, null for none.</summary>
-    public static void Add(UiRegistration r, Func<TradeMapSnapshot?> current) =>
+    public static void Add(UiRegistration r, Func<UiMapContext, TradeMapSnapshot?> current) =>
         s_add!.Invoke(r, [typeof(RouteLines).GetMethod(nameof(Source), BindingFlags.Static | BindingFlags.NonPublic)!.MakeGenericMethod(s_line!).Invoke(null, [current])]);
 
-    static Func<UiMapContext, IEnumerable<T>> Source<T>(Func<TradeMapSnapshot?> current)
+    static Func<UiMapContext, IEnumerable<T>> Source<T>(Func<UiMapContext, TradeMapSnapshot?> current)
     {
         ParameterExpression p = Expression.Parameter(typeof(Vector2[])), c = Expression.Parameter(typeof(Vector4)), w = Expression.Parameter(typeof(float));
         var make = Expression.Lambda<Func<Vector2[], Vector4, float, T>>(Expression.New(s_new!, p, c, w, Expression.Constant(0)), p, c, w).Compile();
         TradeMapSnapshot? of = null;
         T[] lines = [];
-        return _ =>
+        return context =>
         {
-            var snap = current();
+            var snap = current(context);
             if (snap is null) return [];
             if (!ReferenceEquals(snap, of)) (of, lines) = (snap, Build(snap, make));     // asked every frame: made once per snapshot
             return lines;
@@ -238,7 +257,7 @@ static class TradeMapLines
     {
         if (s_failed || s_settings is not { Enabled: true, MapRoutes: true } || s_admin?.Off == true) return;
         if (s_view is not { } view) return;
-        var snap = TradeMapSource.Current();
+        var snap = TradeMapSource.Shown(s_settings, LedgerRemote.TownsOf(PzaUi.Player));
         if (snap == null || snap.Edges.Length == 0) return;
 
         try

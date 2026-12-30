@@ -72,12 +72,20 @@ public sealed class PlaceWatch
         string fromHolder = string.IsNullOrEmpty(was.Holder) ? Strings.Nobody : was.Holder;
         string toHolder = string.IsNullOrEmpty(now.Holder) ? Strings.Nobody : now.Holder;
 
-        node.Holder = newProfile;
-        node.Culture = newCulture ?? ItemCatalog.DefaultCulture;
-        if (holderChanged) node.RecoveryHours = TakingRecoveryHours;
+        Apply(world, node, newProfile, newCulture ?? ItemCatalog.DefaultCulture, holderChanged, holderChanged);
 
         log?.Invoke(Strings.TownSwitched(placeName, nodeId, fromHolder, toHolder, node.Culture.Id));
         return true;
+    }
+
+    /// <summary>Puts a new holder in charge. The stock stays.</summary>
+    /// <param name="justTaken">The place was taken now (repairs take double materials for a week), not long ago in a loaded save.</param>
+    public static void Apply(SupplyWorld world, Node node, Profile holder, Culture culture, bool changed, bool justTaken)
+    {
+        node.Holder = holder;
+        node.Culture = culture;
+        if (justTaken) node.RecoveryHours = TakingRecoveryHours;
+        if (changed && PlaceBuilder.HasWork(world.Nodes, holder)) node.Workless = false;   // 0.16.0: a taken ruin wakes up
     }
 
     /// <summary>Polls live <see cref="PopulationData"/> sites in place (allocates nothing when no town switched).</summary>

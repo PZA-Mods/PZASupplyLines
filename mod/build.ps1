@@ -38,6 +38,8 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 foreach ($f in "SupplyLines.Meitou.dll", "PZA.SupplyLines.Core.dll") { Copy-Item (Join-Path $bin $f) $stage -Force }
 Copy-Item (Join-Path $root "SupplyLines.Net\bin\Release\net11.0\SupplyLines.Net.dll") $stage -Force
 Copy-Item (Join-Path $root "SupplyLines.Meitou\meitou.json") $stage -Force
+$shabby = Join-Path $here "shabby"                          # worn textures (tools\shabby\make_shabby.py), git-ignored; a test build only
+if (Test-Path $shabby) { Copy-Item $shabby $stage -Recurse -Force }
 
 # the data mod Meitou lists the folder by (FCS mod file type 16, author PZA): one record since 0.13.0, the stolen route the Shinobi Thieves
 # sell. A MAP_ITEM without towns, in no vendor list: the code mod puts it on the shelves and reads it. Its looks are the game's own map item.

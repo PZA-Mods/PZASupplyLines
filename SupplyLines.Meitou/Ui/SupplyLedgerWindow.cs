@@ -133,7 +133,11 @@ public static class SupplyLedgerWindow
             if (treas > 0 || isPlayer)
             {
                 string line = $"{name}{tag}: {treas:N0} cats (purse {purseMult:F2}x)";
-                if (isPlayer) baseLines.Add("[YOUR BASE] " + line);
+                if (isPlayer)
+                {
+                    baseLines.Add("[YOUR BASE] " + line);
+                    if (EconomyApi.CountedLine(id) is { } counted) baseLines.Add("    " + counted);
+                }
                 else treasRows.Add((purseMult, line));
             }
             if (EconomyApi.Prosperity(id) is { Length: > 0 } band)
@@ -262,7 +266,7 @@ public static class SupplyLedgerWindow
                     ? $"{S(r, "Name")}: rebuilt into a working settlement ({I(r, "Repaired")} building(s) repaired)"
                     : $"{S(r, "Name")}: every ruined building repaired ({I(r, "Repaired")})");
         }
-        return lines.Count == 0 ? ["No ruins are being rebuilt. A faction-held ruin starts once caravans deliver building materials."] : lines;
+        return lines.Count == 0 ? ["No buildings are being repaired. When a quake, shells or a siege break one in a village or outpost, its people repair it with delivered building materials."] : lines;
     }
 
     static void Bind(UiBindings b)

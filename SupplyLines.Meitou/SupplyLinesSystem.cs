@@ -35,17 +35,18 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     readonly ComposerLink _composer = new();
     readonly WastelandLink _twr = new();
     readonly TownImpactsLink _impacts = new();
-    readonly TownFed _townFed = new();
     EngineHungryTownsfolk? _hungry;
     bool _hungryOn;
     readonly ChronicleLink _chronicle = new();
     readonly BankingLink _banking = new();
     readonly FiefdomLink _fiefdom = new();
+    FiefdomTowns _fiefdomTowns = new();
     readonly List<Vector2> _playerPos = [];
     CaravanSquads? _caravanSquads;
     EngineCaravanSquads? _caravanHost;
     readonly RuinRebuilder _rebuilder = new();
     EngineRuinHost? _ruinHost;
+    EngineTownRuins? _townRuins;
     readonly PurseScaler _purseScaler = new();
     EnginePurseScaler? _purseHost;
     readonly FoodShelves _shelves = new();
@@ -69,6 +70,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     long _lastLiveMapTick;
     int _summaryDay = -1;
     double _lastStepMs;
+    bool _replan;                                                              // a town changed hands since the last food plan
+    PlaceReader.ReadCache? _readCache;
+    RoadGraph? _planRoads;                                                     // the plain roads the food plan asks for routes
     bool _failed;
 
     public long Generation => _generation;
@@ -77,14 +81,17 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
 
     public void SlowWorld(World world)
     {
+        if (_world != null) ShowFamine();                                      // before Start the old world's list stays up, or homes flash after a load
         if (!settings.Enabled || admin?.Off == true || _failed) return;
         if (_world == null)
         {
             Start(world);
+            ShowFamine();
             if (_world == null) return;
         }
 
         WatchTreasure(world);
+        TellTips(world);
         PackLoot(world);
         if (settings.RealSquads && _caravanHost != null && _caravanSquads is { } live
             && (live.ActiveSquads.Count > 0 || live.Guards.Count > 0) && world.Tick >= _nextSteerTick)
@@ -105,13 +112,16 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
 
         int steps = Math.Clamp((int)Math.Floor(hours - _lastHour), 1, MaxStepsPerTick);
         if (_catalog != null && _fauna != null)
-            _watch.PollSites(_world, data, _catalog, _fauna, _siteNodeIds, log);
+            if (_watch.PollSites(_world, data, _catalog, _fauna, _siteNodeIds, log) > 0) _replan = true;
 
         if (settings.DustlifeLink)
         {
+            _dustlife.TakeOver = settings.DustlifeCaptures ? (node, holder, justTaken) => TakeOver(data, node, holder, justTaken) : null;
             _dustlife.Sync(_world, settings.RaidLoot);
             if (_dustlife.Bound && !_dustlifeSaid) { _dustlifeSaid = true; log("linked to Dustlife: sieges and war road risk active"); }
         }
+
+        if (_replan) ReplanFood();
 
         _world.Cfg.MaxSmugglers = settings.Smuggling ? 12 : 0;
         _world.Cfg.TownPrices = settings.TownPrices;
@@ -123,6 +133,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         Towns.Update(_world, _townFed.Fed, steps);
         MoveRefugees(steps);
         HungryTownsfolk();
+        FamineHour(steps);
         _lastHour = Math.Floor(hours);
 
         EngineCaravanSquads.FillPlayerPositions(world, data, _playerPos);
@@ -132,6 +143,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _caravanSquads.Sync(_world, _caravanHost, _playerPos);
         }
         HourTreasure(world);
+        Tips.Prune(_world);
 
         if (settings.RuinRebuilding && _ruinHost != null)
             _rebuilder.Step(_world, _ruinHost);
@@ -146,7 +158,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);
 
         if (settings.TwrImpacts && _catalog != null) ReadImpacts();
-        ForwardNews();
+        ForwardNews(hours);
         if (_banking.Bound) EconomyApi.PublishBank(_banking.ReadSummary(world));
         _lastLiveMapTick = world.Tick;
         PublishMapSnapshot();
@@ -157,9 +169,13 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             bool first = _summaryDay < 0;
             _summaryDay = day;
             _impacts.Retry();                                              // TWR may load after the world starts: try binding once a day
+            if (!first && settings.DailyLog && settings.ComposerBeats && _composer.Bound) log(_composer.Summary());
             if (!first && settings.DailyLog && _impacts.Bound) log(_impacts.Summary());
             if (!first && settings.DailyLog && settings.FoodShelves && _shelfHost != null) log(_shelves.Summary());
             if (!first && settings.DailyLog && settings.Refugees) log(RefugeeReport());
+            if (!first && settings.DailyLog)
+                foreach (var n in _world.Nodes)
+                    if (n.Counted is { } c) log($"{NameOf(n.Id)}: {Strings.CountedTown(c)}");
             if (!first && settings.DailyLog && _fiefdom.Stacks > 0) log(_fiefdom.Summary() + " since the world started");
             if (!first && settings.DailyLog)
             {
@@ -171,12 +187,51 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         }
     }
 
+    /// <summary>0.16.0: a place changed hands in Dustlife's war: its new holder feeds it, supplies it and trades from it.</summary>
+    void TakeOver(PopulationData data, Node node, string holder, bool justTaken)
+    {
+        if (_world == null || _catalog == null || _fauna == null) return;
+        var profile = SupplyLore.ProfileOf(holder.Length == 0 ? null : holder, _fauna.Contains(holder));
+        var culture = node.Culture;
+        int i = Array.IndexOf(_siteNodeIds, node.Id);
+        if (holder.Length > 0 && i >= 0 && i < data.Sites.Count)
+            culture = PlaceReader.CultureOf(data, _catalog, data.Sites[i].Town, holder).Culture;
+        string from = string.IsNullOrEmpty(node.Holder.Faction) ? Strings.Nobody : FactionName(node.Holder.Faction) ?? node.Holder.Faction;
+        PlaceWatch.Apply(_world, node, profile, culture, changed: true, justTaken);
+        _replan = true;
+        log($"{NameOf(node.Id)}: {from} -> {(holder.Length == 0 ? Strings.Nobody : FactionName(holder))}, following Dustlife's war");
+    }
+
+    /// <summary>0.20.0: towns changed hands this hour: who grows food for whom is planned again, once for all of them.</summary>
+    void ReplanFood()
+    {
+        _replan = false;
+        if (_world == null || _catalog == null) return;
+        long t0 = Stopwatch.GetTimestamp();
+        _fauna = PlaceReader.FaunaFactions(data);
+        var r = FoodReplan.Run(data, _catalog, _fauna, _world, _refugees, Reach, _readCache);
+        log($"towns changed hands: food planned again, {r.Changed} place(s) make something else; {r.FedTowns} places fed by {r.Sources} suppliers, {r.CutOff} near one but with no road"
+            + (r.OnlyAfterReload > 0 ? $"; {r.OnlyAfterReload} place(s) join at the next load" : "") + $" ({Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0.0} ms)");
+    }
+
+    Func<Node, Node, bool> Reach(List<Node> nodes) =>
+        RoadBuilder.Reach(data, nodes, settings.NoGoZones, _planRoads ??= RoadBuilder.Build(data, new SupplyWorld(nodes)));
+
     /// <summary>0.10.4: hungry towns send people to fed towns of their faction, and they come home (core <see cref="Refugees"/>).</summary>
     void MoveRefugees(int hours)
     {
         if (_world == null) return;
         if (settings.Refugees) _refugees.Step(_world, id => _townFed.Fed(id), hours);
         else if (_refugees.Flights.Count > 0) log($"refugees off: {_refugees.SendAllHome(_world)} people sent home");
+    }
+
+    /// <summary>0.18.0: the player's Fiefdom towns as they really are, once an hour; null (estimates, as before) without Fiefdom or with the setting off.</summary>
+    IReadOnlyDictionary<int, TownCount>? CountFiefdom(World world, EngineTownSites sites)
+    {
+        if (!settings.FiefdomTowns || _catalog == null || !_fiefdomTowns.Bound) return null;
+        var counts = _fiefdomTowns.Read(world, _catalog, sites);
+        if (_fiefdomTowns.Failed is { } why) log($"Fiefdom's towns could not be read, they are estimated until the next load: {why}");
+        return counts;
     }
 
     string RefugeeReport()
@@ -198,7 +253,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _world,
             _names,
             squads != null && host != null ? id => squads.LivePosition(id, host) : null,
-            Treasure.LoadingPin(_world, _names)));
+            Treasure.LoadingPin(_world, _names),
+            SiteOf,
+            Tips.Has));
     }
 
     /// <summary>0.10.2: a town that has eaten poorly lately holds its own people at a hungry level (EngineHungryTownsfolk).</summary>
@@ -233,9 +290,9 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         return i >= 0 && i < data.Factions.Count ? data.Factions[i].Name : null;
     }
 
-    void ForwardNews()
+    void ForwardNews(double gameHours)
     {
-        if (_world == null || _world.Events.Count == 0) return;
+        if (_world == null) return;
         List<SupplyEvent>? fresh = null;
         foreach (var e in _world.Events)
         {
@@ -243,14 +300,12 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _lastNewsSeq = e.Seq;
             (fresh ??= []).Add(e);
         }
-        if (fresh == null) return;
-
-        if (settings.ComposerBeats)
+        if (settings.ComposerBeats)                                         // every hour: a story told to wait is asked about again
         {
-            _composer.Forward(_world, fresh, _playerPos);
-            if (_composer.Bound && !_composerSaid) { _composerSaid = true; log("linked to PZA's Composer: supply beats proposed"); }
+            _composer.Forward(_world, fresh ?? [], _playerPos, gameHours, dustlifeSieges: _dustlife.Bound);
+            if (_composer.Bound && !_composerSaid) { _composerSaid = true; log("linked to PZA's Composer: supply stories proposed"); }
         }
-        if (settings.WastelandNews)
+        if (settings.WastelandNews && fresh != null)
         {
             _twr.Forward(fresh, _names, FactionName);
             if (_twr.Bound && !_twrSaid) { _twrSaid = true; log("linked to The Wasteland Remembers: supply news forwarded"); }
@@ -264,9 +319,12 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         if (Budget != null) log("linked to War Orchestration: live caravans share its limit of real squads near you");
         try
         {
+            _replan = false;
+            _planRoads = null;
+            _readCache = new PlaceReader.ReadCache();
             _catalog = ItemCatalog.FromDatabase(data.Db);
             _fauna = PlaceReader.FaunaFactions(data);
-            var (specs, names) = PlaceReader.Read(data, _catalog);
+            var (specs, names) = PlaceReader.Read(data, _catalog, _readCache);
             _names = names;
             _siteNodeIds = new string[data.Sites.Count];
             for (int i = 0; i < data.Sites.Count; i++)
@@ -275,7 +333,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 _siteNodeIds[i] = string.IsNullOrWhiteSpace(inst) ? "" : $"town:{inst}";
             }
 
-            _world = new SupplyWorld(PlaceBuilder.BuildNodes(specs, null, nodes => RoadBuilder.Reach(data, nodes, settings.NoGoZones)))
+            _world = new SupplyWorld(PlaceBuilder.BuildNodes(specs, null, Reach))
             {
                 RngSeed = world.Seed == 0 ? 0x505A_4153_5550_4C59UL : world.Seed ^ 0x505A_4153_0000_0002UL,
                 IsHostile = (a, b) =>
@@ -289,6 +347,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             log(settings.NoGoZones ? "caravans keep out of the lands their own faction's traders avoid" : "caravans go anywhere they are not at war (no-go zones off)");
             _world.Roads = RoadBuilder.Build(data, _world);
             log($"food regions: {PlaceBuilder.LastFedTowns} places fed by {PlaceBuilder.LastSources} suppliers; {PlaceBuilder.LastCutOff} near one but with no road from it feed themselves");
+            log($"{_world.Nodes.Count(n => n.Asleep)} places without work are asleep: they keep their stores, eat nothing and trade nothing");
             log(settings.TownPrices
                 ? $"caravans follow town prices: {_world.Nodes.Count(n => n.Culture.PriceList.Count > 0)} of {_world.Nodes.Count} places have their own"
                 : "caravans follow shortages only (town prices off)");
@@ -305,10 +364,13 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _captureOverflow = false;
 
             _watch.PrimeSites(data);
-            _ruinHost = new EngineRuinHost(world, data, log);
+            _townRuins = EngineTownRuins.Bind(world, data);
+            _ruinHost = _townRuins == null ? null : new EngineRuinHost(_townRuins, _siteNodeIds, log);
+            log(_ruinHost == null ? "repairs: this Meitou has no calls to stand a town building up again (0.39 or newer has)"
+                : $"repairs: {_world.Nodes.Sum(n => _ruinHost.CountRuinedBuildings(n.Id))} broken building(s) in {_world.Nodes.Count(n => _ruinHost.CountRuinedBuildings(n.Id) > 0)} place(s)");
             _rebuilder.Reset();
             _impacts.Reset();
-            _townFed.Reset();
+            StartFamine(world, loaded);
             _hungry?.ReleaseAll();
             _hungry = new EngineHungryTownsfolk(world, _siteNodeIds);
             _hungryOn = false;
@@ -318,9 +380,16 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             var shelfCat = _catalog;
             _shelfHost = shelfCat == null ? null : new EngineFoodShelves(world, _siteNodeIds, id => shelfCat.Classify(id), _playerPos);
             StartTreasure(world, loaded);
-            _playerBaseHost = new EnginePlayerBases(world);
+            StartTips(loaded);
+            _fiefdomTowns = new FiefdomTowns();
+            if (_fiefdomTowns.Bind())
+                log(settings.FiefdomTowns
+                    ? "linked to Fiefdom: your towns are counted by their stock boxes and their people" : "Fiefdom towns are estimated (the setting is off)");
+            var sites = new EngineTownSites(world);
+            _playerBaseHost = new EnginePlayerBases(world, () => CountFiefdom(world, sites));
             _playerBaseSync.Reset();
             _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);
+            _composer.Reset();
             if (settings.ComposerBeats && _composer.Probe() && !_composerSaid)
             {
                 _composerSaid = true;
@@ -336,7 +405,8 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
                 if (!_bankingSaid) { _bankingSaid = true; log("linked to Cats and Banking: reading bank account summary for the Ledger"); }
                 EconomyApi.PublishBank(_banking.ReadSummary(world));
             }
-            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed, () => settings.Enabled && admin?.Off != true && !_failed, Towns, FactionName);
+            EconomyApi.Attach(_world, _names, _catalog, _rebuilder, _townFed, () => settings.Enabled && admin?.Off != true && !_failed, Towns, FactionName,
+                node => CaravanWord(world, node));
             if (!_fiefdom.Bound && _fiefdom.Bind((w, _, place, item, units, price) => ReferenceEquals(w, world) ? FiefdomSale(place, item, units, price) : price))
                 log("linked to Fiefdom: what its caravan traders sell is priced by the town's stores and goes into them");
             _lastLiveMapTick = world.Tick;
@@ -378,6 +448,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         hasher.Add(BitConverter.DoubleToInt64Bits(_lastHour));
         hasher.Add(_refugees.StateHash());
         hasher.Add(Towns.StateHash());
+        hasher.Add(Famine.StateHash());
         hasher.Add(TreasureStore.Runs.StateHash());
     }
 
@@ -401,6 +472,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         SupplyTrade.ApplyTrade(_world, _catalog, nodeId, sale.Record, sale.Units, playerSells, sale.Buyback);
         if (sale.Price > 0)
             _world.RecordPlayerTradeMoney(nodeId, playerSells ? -sale.Price : sale.Price);
+        AskTraders(world, nodeId, customerParty.Faction);
     }
 
     /// <summary>0.13.5: the caravan squad that takes its town's faction, or the vanilla one (the setting is off, or the record is not there).</summary>

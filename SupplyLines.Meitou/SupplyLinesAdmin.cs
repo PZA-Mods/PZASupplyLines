@@ -6,7 +6,7 @@ namespace PZA.SupplyLines.Meitou;
 
 public sealed partial class SupplyLinesSystem
 {
-    public static readonly string[] AdminSubcommands = ["on", "off", "reset", "reload", "ledger", "stock", "treasure", "squads", "dump"];
+    public static readonly string[] AdminSubcommands = ["on", "off", "reset", "reload", "ledger", "stock", "treasure", "squads", "dump", "break", "look", "famine"];
 
     static readonly WeakReference<SupplyLinesSystem?> s_local = new(null);
     static long s_localTick = long.MinValue / 2;
@@ -65,6 +65,9 @@ public sealed partial class SupplyLinesSystem
             "stock" => rest.Length == 0 ? "which place? supply stock <place>" : Stock(w, rest),
             "treasure" => TreasureCommand(w, rest),
             "squads" => Squads(),
+            "break" => BreakBuilding(w, rest),
+            "look" => Game.HouseLook.State() + "; " + Game.HouseLook.Laid(),
+            "famine" => FamineCommand(w, rest),
             _ => "no such subcommand",
         };
     }
@@ -73,6 +76,36 @@ public sealed partial class SupplyLinesSystem
     string Dump(World world, string[] words) =>
         _world is not { } w ? "no world yet"
             : StateDump.Append(w, NameOf, id => _townFed.Fed(id), world.GameHours, world.Tick, Environment.GetEnvironmentVariable("MEITOU_DATA_DIR"), words.Length == 2 ? words[1] : "");
+
+    /// <summary>For headless test runs: breaks one building of a loaded village as a quake would, puts Materials for one repair in its store and
+    /// counts the day's wait as over. Without a place: the first village that is loaded.</summary>
+    string BreakBuilding(SupplyWorld w, string place)
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("MEITOU_DATA_DIR"))) return "for test runs with their own data folder only";
+        if (_townRuins is not { } ruins || _ruinHost is not { } host) return "this Meitou has no calls to break or repair a town building";
+        if (place.Contains("-INGAME", StringComparison.Ordinal)) return ruins.Break(place) ? $"broke {place}" : $"the engine refuses to break {place}";
+        string? only = place.Length == 0 ? null : w.Find(place)?.Id ?? Find(w, place);   // an id tells places of one name apart
+        if (place.Length > 0 && only == null) return $"no place named '{place}'";
+        string why = "no such town site";
+        for (int site = 0; site < _siteNodeIds.Length; site++)
+        {
+            string id = _siteNodeIds[site];
+            if (id.Length == 0 || (only != null && id != only) || w.Find(id) is not { } n) continue;
+            why = n.Kind is not (PlaceKind.Territory or PlaceKind.Resource) ? "a main town or a lair"
+                : n.Besieged ? "besieged" : n.Holder.Fauna || n.Holder.Faction.Length == 0 ? "held by nobody" : !ruins.Loaded(site) ? "not loaded" : "";
+            if (why.Length > 0) continue;
+            if (ruins.Break(site) is not { } key)
+            {
+                why = $"loaded, but the engine refuses all its {ruins.Buildings(site)} buildings ({ruins.GameRuins(site)} ruins of the game's own)";
+                continue;
+            }
+            w.AddStock(id, "materials", _rebuilder.MaterialsPerBuilding);
+            _rebuilder.SkipWait(id, w.Hours);
+            return $"broke {key} at {NameOf(id)} ({id}, {n.Kind}); broken by mods {host.CountRuinedBuildings(id)}, the game's own ruins {ruins.GameRuins(site)}, " +
+                   $"materials {n.Stock[(int)Good.Materials]:F2}, repairs setting {(settings.RuinRebuilding ? "on" : "off")}";
+        }
+        return only != null ? $"{NameOf(only)}: nothing broken: {why}" : "no loaded village with a whole building";
+    }
 
     string Reset(bool yes)
     {
@@ -90,8 +123,13 @@ public sealed partial class SupplyLinesSystem
         RefugeeStore.Pending = null;
         Treasure.Reset();
         TreasureStore.Pending = null;
+        Tips.Reset();
+        TipsStore.Pending = null;
         Towns.Reset();
         ProsperityStore.Pending = null;
+        Famine.Reset();
+        _townFed.Reset();
+        FamineStore.Pending = null;
         Budget?.ReleaseAll();
         _caravanSquads = null;
         _caravanHost = null;

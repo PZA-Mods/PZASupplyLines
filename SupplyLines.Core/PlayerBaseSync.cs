@@ -2,7 +2,8 @@
 namespace PZA.SupplyLines;
 
 /// <summary>Plain snapshot of one Meitou <c>PlayerTown</c> (no engine types; pure and fuzzable).</summary>
-public readonly record struct PlayerTownView(int Number, string Name, double X, double Z, bool IsTwin, int Residents, int Soldiers);
+public readonly record struct PlayerTownView(int Number, string Name, double X, double Z, bool IsTwin, int Residents, int Soldiers,
+    TownCount? Counted = null);
 
 /// <summary>Adapter between <see cref="PlayerBaseSync"/> and Meitou's <c>world.Buildings.Towns</c>.</summary>
 public interface IPlayerBaseHost
@@ -30,6 +31,7 @@ public sealed class PlayerBaseSync
     public int Sync(SupplyWorld world, IPlayerBaseHost host, IDictionary<string, string>? names = null, Action<string>? log = null)
     {
         int joinedNow = 0;
+        var counted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var t in host.PlayerTowns())
         {
             if (t.IsTwin || t.Number <= 0) continue;
@@ -40,6 +42,8 @@ public sealed class PlayerBaseSync
             bool isNew = world.Find(id) == null;
 
             world.RegisterPlayerBase(id, t.X, t.Z, Math.Max(1, t.Residents), Math.Max(0, t.Soldiers));
+            if (t.Counted != null) counted.Add(id);
+            world.SetCounted(id, t.Counted);                                // 0.18.0: the real stock and people, when somebody counted them
             if (names != null) names[id] = label;
 
             if (_known.Add(id) && isNew)
@@ -49,6 +53,8 @@ public sealed class PlayerBaseSync
                 log?.Invoke($"player outpost joined the supply network: {label} ({id})");
             }
         }
+        foreach (string id in _known)                                       // a town that is gone keeps no old count
+            if (!counted.Contains(id) && world.Find(id) is { Counted: not null }) world.SetCounted(id, null);
         return joinedNow;
     }
 }

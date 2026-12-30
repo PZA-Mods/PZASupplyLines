@@ -51,10 +51,12 @@ public static class StateDump
                 j.WriteNumber("residents", n.Residents);
                 j.WriteNumber("soldiers", n.Soldiers);
                 j.WriteBoolean("besieged", n.Besieged);
+                j.WriteBoolean("asleep", n.Asleep);
                 Num("treasury", n.Treasury);
                 Num("fed", fed(n.Id));
                 Num("food", w.AllowedFood(n));
                 Num("food_need_day", w.FoodNeed(n));
+                Num("food_days", w.FoodDays(n));
                 Num("food_shortage", w.Shortage(n, "food"));
                 j.WriteStartObject("goods");
                 foreach (var g in Goods.All)

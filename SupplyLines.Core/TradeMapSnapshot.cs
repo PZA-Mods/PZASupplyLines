@@ -23,7 +23,10 @@ public readonly record struct TradeRouteEdge(
     float Risk,
     int ActiveCaravans,
     bool HasSmuggler,
-    bool SameFaction);
+    bool SameFaction,
+    int Site1 = -1,
+    int Site2 = -1,
+    bool Told = false);
 
 /// <summary>One active caravan's live world (X, Z) position and tooltip metadata.</summary>
 public readonly record struct TradeCaravanPin(
@@ -38,7 +41,10 @@ public readonly record struct TradeCaravanPin(
     bool External,
     bool Treasure = false,
     float LeavesIn = 0,
-    bool Loot = false);
+    bool Loot = false,
+    int FromSite = -1,
+    int ToSite = -1,
+    bool Told = false);
 
 /// <summary>
 /// Immutable snapshot of all road edges and active caravans for lock-free World Map rendering.
@@ -56,15 +62,19 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
         SupplyWorld world,
         IReadOnlyDictionary<string, string>? names = null,
         Func<long, (double X, double Z)?>? livePosition = null,
-        TradeCaravanPin? loading = null)
+        TradeCaravanPin? loading = null,
+        Func<string, int>? siteOf = null,
+        Func<long, bool>? told = null)
     {
         var activeByEdge = new Dictionary<(string A, string B), (int Count, bool Smuggler)>(StringPairComparer.Instance);
+        var toldEdges = new HashSet<(string A, string B)>(StringPairComparer.Instance);
         var caravans = new List<TradeCaravanPin>(world.Caravans.Count);
 
         if (loading is { } wait) caravans.Add(wait);
         foreach (var c in world.Caravans)
         {
             if (c.Hidden) continue;                                            // 0.13.0: the rich caravan, until its route is known
+            bool isTold = c.Treasure || told?.Invoke(c.Id) == true;            // 0.17.0: a stolen route or a trader's tip
             if (c.Path is { Length: >= 2 })
             {
                 int startHop = Math.Clamp(c.Hop, 0, c.Path.Length - 2);
@@ -73,6 +83,7 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
                     var key = CanonicalEdge(c.Path[i], c.Path[i + 1]);
                     activeByEdge.TryGetValue(key, out var cur);
                     activeByEdge[key] = (cur.Count + 1, cur.Smuggler || c.Smuggler);
+                    if (isTold) toldEdges.Add(key);
                 }
             }
 
@@ -94,7 +105,10 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
                 c.Smuggler,
                 c.External,
                 c.Treasure,
-                Loot: c.Loot));
+                Loot: c.Loot,
+                FromSite: siteOf?.Invoke(c.From) ?? -1,
+                ToSite: siteOf?.Invoke(c.To) ?? -1,
+                Told: isTold));
         }
 
         var roadEdges = world.Roads?.Edges;
@@ -122,10 +136,32 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
                 risk,
                 act.Count,
                 act.Smuggler,
-                sameFaction));
+                sameFaction,
+                siteOf?.Invoke(e.From) ?? -1,
+                siteOf?.Invoke(e.To) ?? -1,
+                toldEdges.Contains(key)));
         }
 
         return new TradeMapSnapshot(world.Hours, [.. edges], [.. caravans]);
+    }
+
+    /// <summary>What a tooltip calls a place the player has not found.</summary>
+    public const string Undiscovered = "a place you haven't found";
+
+    /// <summary>
+    /// 0.17.0: only what a player knows: roads and caravans between two places <paramref name="known"/> by site (-1: a player's base), and those the
+    /// player was told of. A trader's tip does not name the place; a stolen route does.
+    /// </summary>
+    public TradeMapSnapshot KnownOnly(Func<int, bool> known)
+    {
+        var pins = new List<TradeCaravanPin>(Caravans.Length);
+        foreach (var c in Caravans)
+        {
+            bool from = known(c.FromSite), to = known(c.ToSite);
+            if (c.Treasure || (from && to)) pins.Add(c);
+            else if (c.Told) pins.Add(c with { FromName = from ? c.FromName : Undiscovered, ToName = to ? c.ToName : Undiscovered });
+        }
+        return new TradeMapSnapshot(Hours, [.. Edges.Where(e => e.Told || (known(e.Site1) && known(e.Site2)))], [.. pins]);
     }
 
     /// <summary>Classifies an edge for styling and layering (lower enum values draw underneath higher ones).</summary>
@@ -168,7 +204,7 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
         return dot >= 0 && dot + 1 < goodKey.Length ? goodKey[(dot + 1)..] : goodKey;
     }
 
-    const byte WireVersion = 2;                                                // 2: the rich caravan (0.13.0)
+    const byte WireVersion = 3;                                                // 2: the rich caravan (0.13.0); 3: the places' sites, told (0.17.0)
     const int MaxWireEdges = 4096;
     const int MaxWireCaravans = 512;
     const int MaxWireString = 256;
@@ -190,8 +226,10 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
             w.Write(e.Z2);
             w.Write(e.Risk);
             w.Write((byte)Math.Clamp(e.ActiveCaravans, 0, 255));
-            byte flags = (byte)((e.HasSmuggler ? 1 : 0) | (e.SameFaction ? 2 : 0));
+            byte flags = (byte)((e.HasSmuggler ? 1 : 0) | (e.SameFaction ? 2 : 0) | (e.Told ? 4 : 0));
             w.Write(flags);
+            w.Write(e.Site1);
+            w.Write(e.Site2);
         }
 
         int cc = Math.Min(Caravans.Length, MaxWireCaravans);
@@ -206,8 +244,10 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
             WriteShort(w, c.ToName);
             WriteShort(w, c.GoodKey);
             w.Write((float)Math.Clamp(double.IsFinite(c.Amount) ? c.Amount : 0, 0, 1e9));
-            byte flags = (byte)((c.Smuggler ? 1 : 0) | (c.External ? 2 : 0) | (c.Treasure ? 4 : 0) | (c.Loot ? 8 : 0));       // 8: 0.14.0, an older reader ignores it
+            byte flags = (byte)((c.Smuggler ? 1 : 0) | (c.External ? 2 : 0) | (c.Treasure ? 4 : 0) | (c.Loot ? 8 : 0) | (c.Told ? 16 : 0));
             w.Write(flags);
+            w.Write(c.FromSite);
+            w.Write(c.ToSite);
             if (c.Treasure) w.Write(float.IsFinite(c.LeavesIn) ? c.LeavesIn : 0f);
         }
     }
@@ -229,7 +269,7 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
             float risk = r.ReadSingle();
             int active = r.ReadByte();
             byte flags = r.ReadByte();
-            edges[i] = new TradeRouteEdge(x1, z1, x2, z2, risk, active, (flags & 1) != 0, (flags & 2) != 0);
+            edges[i] = new TradeRouteEdge(x1, z1, x2, z2, risk, active, (flags & 1) != 0, (flags & 2) != 0, r.ReadInt32(), r.ReadInt32(), (flags & 4) != 0);
         }
 
         int cc = r.ReadInt32();
@@ -242,8 +282,10 @@ public sealed class TradeMapSnapshot(double hours, TradeRouteEdge[] edges, Trade
             string from = ReadShort(r), to = ReadShort(r), good = ReadShort(r);
             float amount = r.ReadSingle();
             byte flags = r.ReadByte();
+            int fromSite = r.ReadInt32(), toSite = r.ReadInt32();
             bool treasure = (flags & 4) != 0;
-            caravans[i] = new TradeCaravanPin(id, x, z, from, to, good, amount, (flags & 1) != 0, (flags & 2) != 0, treasure, treasure ? r.ReadSingle() : 0, (flags & 8) != 0);
+            caravans[i] = new TradeCaravanPin(id, x, z, from, to, good, amount, (flags & 1) != 0, (flags & 2) != 0, treasure, treasure ? r.ReadSingle() : 0, (flags & 8) != 0,
+                fromSite, toSite, (flags & 16) != 0);
         }
 
         return new TradeMapSnapshot(hours, edges, caravans);

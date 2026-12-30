@@ -6,5 +6,7 @@ public sealed class WorldStores
 {
     public RefugeeStore Refugees { get; } = new();
     public TreasureStore Treasure { get; } = new();
+    public TipsStore Tips { get; } = new();
     public ProsperityStore Prosperity { get; } = new();
+    public FamineStore Famine { get; } = new();
 }

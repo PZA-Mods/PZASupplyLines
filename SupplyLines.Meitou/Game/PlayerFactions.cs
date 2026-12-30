@@ -5,6 +5,7 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using Meitou.Simulation;
+using Meitou.Simulation.Player;
 
 namespace PZA.SupplyLines.Meitou.Game;
 
@@ -19,6 +20,21 @@ public static class PlayerFactions
         if (faction < 0) return false;
         if (faction == world.Player.Faction) return true;
         return s_rosterHasFaction != null && s_rosterHasFaction(world, faction);
+    }
+
+    /// <summary>What a player faction has found on the map, or null when it is no player's or this Meitou does not say.</summary>
+    public static IReadOnlyList<TownKnowledge>? TownsOf(World world, int faction)
+    {
+        if (faction < 0) return null;
+        if (faction == world.Player.Faction) return world.Player.Towns;
+        if (!IsHuman(world, faction)) return null;
+        try
+        {
+            var players = typeof(World).GetProperty("Players")?.GetValue(world);
+            var side = players?.GetType().GetMethod("Of", [typeof(int)])?.Invoke(players, [faction]);
+            return side?.GetType().GetProperty("Towns")?.GetValue(side) as IReadOnlyList<TownKnowledge>;
+        }
+        catch (Exception) { return null; }
     }
 
     static Func<World, int, bool>? BuildRosterCheck()

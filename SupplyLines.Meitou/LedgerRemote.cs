@@ -29,6 +29,16 @@ public static class LedgerRemote
     /// <summary>0.11.1: the server's World Map trade routes snapshot from the replica's newest snapshot, or null when it sends none.</summary>
     public static TradeMapSnapshot? MapFrom(object? player) => Extra<TradeMapSnapshot>(player);
 
+    /// <summary>0.19.0: the homes the server has looking run-down, or null when it sends none.</summary>
+    public static FamineView? FamineFrom(object? player) => Extra<FamineView>(player);
+
+    /// <summary>0.17.0: what this player's side has found, from the snapshot on screen; null when it cannot be read.</summary>
+    public static IReadOnlyList<global::Meitou.Simulation.Player.TownKnowledge>? TownsOf(object? player)
+    {
+        try { return Read(Read(Read(player, "Session"), "CurrentSnapshot"), "Towns") as IReadOnlyList<global::Meitou.Simulation.Player.TownKnowledge>; }
+        catch (Exception) { return null; }
+    }
+
     static T? Extra<T>(object? player) where T : class
     {
         try

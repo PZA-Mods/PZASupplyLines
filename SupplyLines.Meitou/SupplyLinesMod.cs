@@ -36,12 +36,14 @@ public sealed class SupplyLinesMod : IMod, IModDataPhase
         context.AddSystem(SystemName, b =>
             {
                 var own = stores.GetOrCreateValue(b);
-                return new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = own.Refugees, TreasureStore = own.Treasure, ProsperityStore = own.Prosperity };
+                return new SupplyLinesSystem(b.Data, b.Find<PopulationSystem>(), settings, context.Log, admin) { RefugeeStore = own.Refugees, TreasureStore = own.Treasure, TipsStore = own.Tips, ProsperityStore = own.Prosperity, FamineStore = own.Famine };
             },
             SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddSystem(RefugeeSaveSystem.Name, b => new RefugeeSaveSystem(stores.GetOrCreateValue(b).Refugees), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddSystem(TreasureSaveSystem.Name, b => new TreasureSaveSystem(stores.GetOrCreateValue(b).Treasure), SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddSystem(TipsSaveSystem.Name, b => new TipsSaveSystem(stores.GetOrCreateValue(b).Tips), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddSystem(ProsperitySaveSystem.Name, b => new ProsperitySaveSystem(stores.GetOrCreateValue(b).Prosperity), SystemAnchor.AfterPart(StandardParts.Trade));
+        context.AddSystem(FamineSaveSystem.Name, b => new FamineSaveSystem(stores.GetOrCreateValue(b).Famine), SystemAnchor.AfterPart(StandardParts.Trade));
         context.AddDebugCommand("Supply Lines: readout (/supply)", _ => SupplyReadout.Readout(8));
         context.AddDebugCommand("Supply Lines: open / close ledger", _ => { SupplyLedgerWindow.Toggle(); return "ledger"; });
         context.AddDebugCommand("Supply Lines: teleport selected to nearest live caravan", ctx => TeleportToCaravan(ctx, preferLive: true));
@@ -52,6 +54,7 @@ public sealed class SupplyLinesMod : IMod, IModDataPhase
         SupplyLedgerWindow.Setup();
         SupplyKeys.Install(context);
         context.AddUi(new TradeMapMarkers(settings, admin));
+        HouseLook.Install(context, FamineLook);
         TradeMapLines.Install(context.Harmony, typeof(global::Meitou.Game.Ui.UiWorldMapView).Assembly, settings, admin, context.Log);
 
         if (!PzaAdmin.AddConsole(context, Strings.AdminUsage, "Supply Lines: status and admin commands",
@@ -97,6 +100,13 @@ public sealed class SupplyLinesMod : IMod, IModDataPhase
         string kind = pin.Smuggler ? "smuggler" : "caravan";
         string mode = pin.External ? "live squad" : "off-screen";
         return $"teleported {ctx.Selected.Count} to {kind} ({mode}: {pin.FromName} -> {pin.ToName}) at {pin.X:0}, {pin.Z:0}";
+    }
+
+    /// <summary>The homes to draw run-down here: the server's in a joined game, else this world's.</summary>
+    static FamineView FamineLook()
+    {
+        var player = PzaUi.Player;
+        return LedgerRemote.Joined(player) ? LedgerRemote.FamineFrom(player) ?? FamineView.None : FaminePublisher.Current;
     }
 
     static bool NetApi(ModContext context) => context.GetType().GetMethod("RegisterSnapshotExtra") is not null;

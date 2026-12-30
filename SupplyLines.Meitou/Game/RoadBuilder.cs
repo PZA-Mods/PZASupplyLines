@@ -16,8 +16,9 @@ public static class RoadBuilder
     /// <summary>
     /// Whether a caravan of the first place's faction can walk to the second (0.15.2): a road route within its longest trip, past no enemy town
     /// and no land its faction avoids. For <see cref="PlaceBuilder.BuildNodes"/>, which then leans only on suppliers that can deliver.
+    /// <paramref name="graph"/>: the roads, where they were built before (they never change in a running world; the war's bands are not on them).
     /// </summary>
-    public static Func<Node, Node, bool> Reach(PopulationData data, List<Node> nodes, bool noGoZones)
+    public static Func<Node, Node, bool> Reach(PopulationData data, List<Node> nodes, bool noGoZones, RoadGraph? graph = null)
     {
         var probe = new SupplyWorld(nodes)      // only asked for routes; the real world seeds the same places again
         {
@@ -28,7 +29,7 @@ public static class RoadBuilder
             },
         };
         if (noGoZones) probe.IsNoGo = new NoGoZones(data, probe).Contains;
-        var roads = Build(data, probe);
+        var roads = graph ?? Build(data, probe);
         return (from, to) => roads.FindPath(from.Id, to.Id, id => probe.CanPass(id, from.Holder.Faction), probe.Cfg, probe.Cfg.MaxRouteCost) != null;
     }
 

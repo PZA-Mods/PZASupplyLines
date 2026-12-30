@@ -39,6 +39,10 @@ public sealed class SupplyWorld
     const int MaxEvents = 300;
     const int MaxDispatchesPerStep = 8;
     const int MaxPathChecksPerStep = 48;
+    // 0.19.2: what the place now sending can reach (its own dispatch turn only; a larger world than the base game's)
+    HashSet<string>? _inReach;
+    /// <summary>Counted for the offline tools: places looked at for a caravan, routes looked up, and those without a road.</summary>
+    public long DispatchVisits, PathChecks, PathMisses;
     const double HungryFirst = 1000;                               // above any price ratio
     const double FamineShortageThreshold = 0.85;
     const double FamineCooldownHours = 72.0;
@@ -67,6 +71,21 @@ public sealed class SupplyWorld
     // ---- needs, caps, targets ----
 
     public double FoodNeed(Node n) => Cfg.CivFood * Math.Max(0, n.Residents) + Cfg.SoldierFood * Math.Max(0, n.Soldiers);
+
+    /// <summary>0.16.0: what the place eats a day as things stand: nothing asleep, more under siege.</summary>
+    public double EatsPerDay(Node n)
+    {
+        if (n.Asleep) return 0;
+        double mult = n.Besieged && double.IsFinite(Cfg.SiegeFoodMult) ? Math.Clamp(Cfg.SiegeFoodMult, 0, 10) : 1;
+        return FoodNeed(n) * mult;
+    }
+
+    /// <summary>0.16.0: days of food left at today's rate; -1 when nobody eats there or its people eat nothing we track.</summary>
+    public double FoodDays(Node n)
+    {
+        double eats = EatsPerDay(n);
+        return eats > 0 && double.IsFinite(eats) && HasEatenLine(n) ? AllowedFood(n) / eats : -1;
+    }
 
     public double Cap(Node n, Good g)
     {
@@ -98,6 +117,7 @@ public sealed class SupplyWorld
     /// floor of 0 days). Never above the food cap.</summary>
     public double FoodFloor(Node n)
     {
+        if (n.Besieged) return 0;                                           // 0.16.0: the land outside the walls is the besiegers'
         if (n.Kind == PlaceKind.Lair || n.Holder.Fauna || !(Cfg.FoodFloorDays > 0) || !double.IsFinite(Cfg.FoodFloorDays)) return 0;
         double f = Cfg.FoodFloorDays * FoodNeed(n);
         if (!(f > 0) || !double.IsFinite(f) || !HasEatenLine(n)) return 0;
@@ -122,7 +142,7 @@ public sealed class SupplyWorld
     /// the culture doesn't eat, and for a good the place hardly holds (cap under 2).</summary>
     public double PriceMultiplier(Node n, Good g)
     {
-        if (g == Good.Labour) return 1;
+        if (g == Good.Labour || n.Asleep) return 1;
         if (Goods.IsFood(g))
         {
             if (!n.Culture.Eats(g) || FoodCap(n) < 2) return 1;
@@ -144,6 +164,7 @@ public sealed class SupplyWorld
     public double Shortage(Node n, string key)
     {
         double s, t;
+        if (n.Asleep) return 0;
         if (key == "food") { s = AllowedFood(n); t = FoodTarget(n); }
         else if (Goods.TryParse(key, out var g)) { s = n.Stock[(int)g]; t = Goods.IsFood(g) ? FoodTarget(n) : Target(n, g); }
         else return 0;
@@ -222,12 +243,12 @@ public sealed class SupplyWorld
         {
             double cap = b + (n.Culture.Eats((Good)g) ? foodCapAdd : 0) + FeedStore(n, (Good)g);
             if (!(cap >= 0 && double.IsFinite(cap))) cap = 0;
-            if (n.Stock[g] > cap) { Lost[g] += n.Stock[g] - cap; n.Stock[g] = cap; }
+            if (n.Counted == null && n.Stock[g] > cap) { Lost[g] += n.Stock[g] - cap; n.Stock[g] = cap; }
         }
         for (int g = 5; g < Goods.Count; g++)
         {
             double cap = Cap(n, (Good)g);
-            if (n.Stock[g] > cap) { Lost[g] += n.Stock[g] - cap; n.Stock[g] = cap; }
+            if (n.Counted == null && n.Stock[g] > cap) { Lost[g] += n.Stock[g] - cap; n.Stock[g] = cap; }
         }
         if (n.Treasury > 0)
         {
@@ -238,10 +259,18 @@ public sealed class SupplyWorld
 
     void StepNode(Node n, double hours, double dt)
     {
+        if (n.Asleep)                                                       // 0.16.0: no work, no economy: the stock lies where it is
+        {
+            if (n.RecoveryHours > 0) n.RecoveryHours = Math.Max(0, n.RecoveryHours - hours);
+            return;
+        }
+
+        // 0.18.0: a counted town's stock is what lies in its boxes: nothing made, eaten, worn or foraged here
+        bool own = n.Counted == null;
 
         // 2. make
         var h = n.Holder;
-        if (!h.Fauna && n.Kind != PlaceKind.Lair && !n.Besieged)
+        if (own && !h.Fauna && n.Kind != PlaceKind.Lair && !n.Besieged)
         {
             double labour = h.Slaver && n.Kind == PlaceKind.Resource ? 1 + Math.Min(Cfg.LabourMax, Cfg.LabourPerSlave * n.Stock[(int)Good.Labour]) : 1;
             for (int gi = 0; gi < 9; gi++)
@@ -269,22 +298,23 @@ public sealed class SupplyWorld
 
         // 3. slaves lost
         double slaves = n.Stock[(int)Good.Labour];
-        if (slaves > 0) Take(n, Good.Labour, slaves * Math.Min(1, Cfg.SlaveLossPerDay * dt), Lost);
+        if (own && slaves > 0) Take(n, Good.Labour, slaves * Math.Min(1, Cfg.SlaveLossPerDay * dt), Lost);
 
         // 4. eat
         double foodNeedDay = FoodNeed(n);
-        double need = foodNeedDay * dt;
+        double need = EatsPerDay(n) * dt;
         double foodShortage = 0;
         if (need > 0)
         {
             double foodBefore = AllowedFood(n);
-            double eaten = EatFoodFrom(n, foodBefore, need, partial: true);
+            double eaten = own ? EatFoodFrom(n, foodBefore, need, partial: true) : n.Counted!.Boxes > 0 ? Math.Min(need, foodBefore) : need;
             n.Hunger += Math.Max(0, need - eaten);   // proportional takes can overshoot by an ulp
             double foodTarget = 0.5 * (Cfg.BaseCap(n.Kind) + Cfg.CapDays * foodNeedDay);
             double foodAfter = Math.Max(0, foodBefore - eaten);
-            foodShortage = foodTarget < 1 ? 0 : Math.Clamp(1.0 - foodAfter / foodTarget, 0, 1);
+            foodShortage = foodTarget < 1 || n.Counted is { Boxes: 0 } ? 0 : Math.Clamp(1.0 - foodAfter / foodTarget, 0, 1);
             if (n.Kind != PlaceKind.Lair && !n.Holder.Fauna && foodShortage >= FamineShortageThreshold
-                && Hours - n.LastFamineHour >= FamineCooldownHours)
+                && Hours - n.LastFamineHour >= FamineCooldownHours
+                && (n.Kind == PlaceKind.Base || n.IsPlayerBase || n.HasWork))   // 0.16.0: a hungry raider camp or beast tower is no famine
             {
                 n.LastFamineHour = Hours;
                 Emit("famine", n.Id, "", n.Holder.Faction, Good.Grain, foodNeedDay);
@@ -293,7 +323,7 @@ public sealed class SupplyWorld
 
         // 4b. the subsistence floor (0.9.1): below it, the town forages back up to it, in the first line it makes and eats (else the first
         // it eats); booked as made, so the ledger still balances
-        double floor = FoodFloor(n);
+        double floor = own ? FoodFloor(n) : 0;
         if (floor > 0)
         {
             double have = AllowedFood(n);
@@ -314,14 +344,14 @@ public sealed class SupplyWorld
         }
 
         // 5. upkeep (siege multiplies garrison arms wear and wall/gate materials wear; post-siege/taking/raid recovery doubles materials)
-        if (n.Residents > 0)
+        if (own && n.Residents > 0)
         {
             double matMult = n.Besieged ? Cfg.SiegeMaterialsMult : (n.RecoveryHours > 0 ? Cfg.RecoveryMaterials : 1);
             Take(n, Good.Materials, Cfg.CivMaterials * n.Residents * matMult * dt, Used);
             if (n.Culture.ContrabandIllegal && n.Stock[(int)Good.Contraband] > 0)
                 Take(n, Good.Contraband, Cfg.ContrabandDrainPerDay * n.Residents * dt, Used);
         }
-        if (n.Soldiers > 0)
+        if (own && n.Soldiers > 0)
         {
             double armsMult = n.Besieged ? Cfg.SiegeArmsMult : 1;
             Take(n, Good.Arms, Cfg.SoldierArms * n.Soldiers * armsMult * dt, Used);
@@ -413,7 +443,7 @@ public sealed class SupplyWorld
     public bool TryConsume(string? node, string? key, double amount)
     {
         var n = Find(node);
-        if (n == null || !(amount > 0) || !double.IsFinite(amount)) return false;
+        if (n == null || n.Counted != null || !(amount > 0) || !double.IsFinite(amount)) return false;   // 0.18.0: counted goods are the player's
         if (key == "food") return AllowedFood(n) - FoodFloor(n) >= amount && EatFood(n, amount, partial: false) > 0;   // above the floor only
         if (!Goods.TryParse(key, out var g) || n.Stock[(int)g] < amount) return false;
         Take(n, g, amount, Used);
@@ -422,13 +452,13 @@ public sealed class SupplyWorld
 
     /// <summary>Goods from outside (the player selling, slaves brought in): up to the cap. Returns what went in.</summary>
     public double AddStock(string? node, string? key, double amount) =>
-        Find(node) is { } n && Goods.TryParse(key, out var g) ? Put(n, g, amount, In) : 0;
+        Find(node) is { Counted: null } n && Goods.TryParse(key, out var g) ? Put(n, g, amount, In) : 0;
 
     /// <summary>0.10.1 (TWR's town impacts): the player took <paramref name="amount"/> of a good from a town's shops or stores. Up to what is
     /// there, the floor included (a theft is not a faction paying for something); booked Out. Emits <c>goods_stolen</c>. Returns what went.</summary>
     public double ApplyTheft(string? nodeId, Good g, double amount)
     {
-        if (Find(nodeId) is not { } n || g == Good.Labour || !(amount > 0) || !double.IsFinite(amount)) return 0;
+        if (Find(nodeId) is not { Counted: null } n || g == Good.Labour || !(amount > 0) || !double.IsFinite(amount)) return 0;
         double took = Take(n, g, amount, Out);
         if (took > 0) Emit("goods_stolen", n.Id, "", n.Holder.Faction, g, took);
         return took;
@@ -439,7 +469,7 @@ public sealed class SupplyWorld
     /// Emits <c>townsfolk_downed</c> / <c>townsfolk_killed</c>. Returns the goods lost.</summary>
     public double ApplyWorkLost(string? nodeId, int people, double days, bool killed)
     {
-        if (Find(nodeId) is not { } n || people <= 0 || !(days > 0) || !double.IsFinite(days)) return 0;
+        if (Find(nodeId) is not { Counted: null } n || people <= 0 || !(days > 0) || !double.IsFinite(days)) return 0;
         int pop = Math.Max(1, n.Residents + n.Soldiers);
         double share = Math.Min(1.0, (double)people / pop) * Math.Min(days, 30);
         double lost = 0;
@@ -456,7 +486,7 @@ public sealed class SupplyWorld
 
     /// <summary>Goods leaving to outside (the player buying, a raid's loot): up to what is there. Returns what came out.</summary>
     public double RemoveStock(string? node, string? key, double amount) =>
-        Find(node) is { } n && Goods.TryParse(key, out var g) ? Take(n, g, amount, Out) : 0;
+        Find(node) is { Counted: null } n && Goods.TryParse(key, out var g) ? Take(n, g, amount, Out) : 0;
 
     // ---- siege and raid shocks (Layer 6, design sections 2, 3, 6) ----
 
@@ -467,17 +497,18 @@ public sealed class SupplyWorld
         var n = Find(nodeId);
         if (n == null || n.Besieged == besieged) return false;
         n.Besieged = besieged;
+        bool news = n.Residents + n.Soldiers > 0 && !n.Asleep;                // 0.16.0: a siege of an empty ruin cuts nobody's supplies
         if (besieged)
         {
             if (Roads != null)
                 foreach (var e in Roads.Neighbors(n.Id))
                     if (e.HostileBandsNear < 5) e.HostileBandsNear++;
-            Emit("siege_began", n.Id, "", n.Holder.Faction, Good.Arms, n.Soldiers);
+            if (news) Emit("siege_began", n.Id, "", n.Holder.Faction, Good.Arms, n.Soldiers);
         }
         else
         {
             n.RecoveryHours = Math.Max(n.RecoveryHours, Cfg.SiegeRecoveryHours);
-            Emit("siege_lifted", n.Id, "", n.Holder.Faction, Good.Materials, n.Residents);
+            if (news) Emit("siege_lifted", n.Id, "", n.Holder.Faction, Good.Materials, n.Residents);
         }
         return true;
     }
@@ -488,7 +519,7 @@ public sealed class SupplyWorld
     public double ApplyRaidShock(string? nodeId, string? raiderNodeId = null, double? lossFraction = null, string? raiderFaction = null)
     {
         var n = Find(nodeId);
-        if (n == null) return 0;
+        if (n == null || n.Counted != null) return 0;                       // 0.18.0: a real raid on a counted town shows in its boxes
         double frac = lossFraction ?? Cfg.RaidLossFrac;
         if (!(frac > 0) || !double.IsFinite(frac)) return 0;
         frac = Math.Clamp(frac, 0, Cfg.MaxRaidLossFrac);
@@ -540,7 +571,7 @@ public sealed class SupplyWorld
         foreach (var n in _nodes)
         {
             if (ReferenceEquals(n, target) || n.Holder.Fauna || n.IsPlayerBase || !string.Equals(n.Holder.Faction, faction, StringComparison.Ordinal)) continue;
-            double d = Distance(n, target) + (n.Kind == PlaceKind.Lair ? 1e9 : 0);
+            double d = Distance(n, target) + (n.Kind == PlaceKind.Lair ? 1e9 : n.Asleep ? 1e8 : 0);
             if (d < bestScore) { bestScore = d; best = n; }
         }
         return best;
@@ -649,7 +680,7 @@ public sealed class SupplyWorld
     /// <summary>Settles payment between two different-bloc towns on caravan delivery (conserved between treasuries; cap overflow to MoneySink).</summary>
     void SettleCaravanPayment(Node? seller, Node? buyer, Good g, double amount)
     {
-        if (seller == null || buyer == null || seller == buyer || !(amount > 0) || !double.IsFinite(amount)) return;
+        if (seller == null || buyer == null || buyer.Counted != null || seller == buyer || !(amount > 0) || !double.IsFinite(amount)) return;
         if (string.Equals(seller.Holder.Bloc, buyer.Holder.Bloc, StringComparison.Ordinal)) return;
         double gross = amount * Cfg.CaravanUnitValue * PriceMultiplier(buyer, g) * TownPrice(buyer, g);
         if (!(gross > 0) || !double.IsFinite(gross)) return;
@@ -743,6 +774,25 @@ public sealed class SupplyWorld
         return node;
     }
 
+    /// <summary>0.18.0: a player town counted by what is really in it (<see cref="TownCount"/>). Its stock becomes the boxes' and its people the
+    /// counted ones; the difference is booked In or Out, so the ledger still balances. Null: back to Supply Lines' own estimate, from the last count on.
+    /// False for a place that is not a player base.</summary>
+    public bool SetCounted(string? nodeId, TownCount? count)
+    {
+        if (Find(nodeId) is not { IsPlayerBase: true } n) return false;
+        n.Counted = count;
+        if (count == null) return true;
+        n.Residents = Math.Max(0, count.Residents);
+        n.Soldiers = Math.Max(0, count.Guards);
+        for (int g = 0; g < Goods.Count; g++)
+        {
+            double now = g < count.Stock.Length ? Pos(count.Stock[g]) : 0, was = n.Stock[g];
+            if (now > was) In[g] += now - was; else Out[g] += was - now;
+            n.Stock[g] = now;
+        }
+        return true;
+    }
+
     public double TotalTreasury() { double s = 0; foreach (var n in _nodes) s += n.Treasury; return s; }
 
     /// <summary>Relative money conservation error (Layer 4 claim): MoneyOpening + MoneyIn - MoneyOut - MoneySink == TotalTreasury().</summary>
@@ -759,6 +809,7 @@ public sealed class SupplyWorld
 
     public double DailyNeed(Node n, Good g) => g switch
     {
+        _ when n.Asleep => 0,
         Good.Materials => Cfg.CivMaterials * Math.Max(0, n.Residents) * (n.RecoveryHours > 0 ? Cfg.RecoveryMaterials : 1),
         Good.Arms => Cfg.SoldierArms * Math.Max(0, n.Soldiers),
         Good.Iron => Pos(n.Smithy),
@@ -810,7 +861,7 @@ public sealed class SupplyWorld
     {
         if (!(amount > 0) || !double.IsFinite(amount)) return;
         int i = (int)g;
-        if (dest == null) { Lost[i] += amount; return; }
+        if (dest == null || dest.Counted != null) { Lost[i] += amount; return; }   // 0.18.0: nothing is put in the player's boxes
         double room = Math.Max(0, Cap(dest, g) - dest.Stock[i]);
         double kept = Math.Min(room, amount);
         dest.Stock[i] += kept;
@@ -1007,7 +1058,7 @@ public sealed class SupplyWorld
         if (Find(vId) is { } v && u != null) { mx = 0.5 * (u.X + v.X); mz = 0.5 * (u.Z + v.Z); }
         foreach (var n in _nodes)
         {
-            if (n.Kind == PlaceKind.Lair || n.Holder.Fauna || string.IsNullOrEmpty(n.Holder.Faction)) continue;
+            if (n.Asleep || n.Counted != null || n.Kind == PlaceKind.Lair || n.Holder.Fauna || string.IsNullOrEmpty(n.Holder.Faction)) continue;   // 0.16.0: loot feeds a camp, not a lab
             if (!Hostile(caravanFaction, n.Holder.Faction)) continue;
             double dx = n.X - mx, dz = n.Z - mz;
             double d2 = dx * dx + dz * dz;
@@ -1015,6 +1066,8 @@ public sealed class SupplyWorld
         }
         return best;
     }
+
+    const double RepairUrgency = 1e-6;
 
     bool CanDispatch() => _caravans.Count < Cfg.MaxCaravans;
 
@@ -1036,7 +1089,9 @@ public sealed class SupplyWorld
             if (!CanDispatch()) break;
             var u = _nodes[(start + step) % nCount];
             _dispatchCursor = (start + step + 1) % nCount;
-            if (u.Besieged || u.Holder.Fauna || u.Kind == PlaceKind.Lair || string.IsNullOrEmpty(u.Holder.Faction)) continue;
+            _inReach = null;
+            DispatchVisits++;
+            if (u.Asleep || u.Counted != null || u.Besieged || u.Holder.Fauna || u.Kind == PlaceKind.Lair || string.IsNullOrEmpty(u.Holder.Faction)) continue;
             if (Roads.Neighbors(u.Id).Count == 0) continue;
 
             // Try each legal tradeable good (never Labour or Contraband in legal caravans, claim C6)
@@ -1071,25 +1126,27 @@ public sealed class SupplyWorld
                         if (ReferenceEquals(u, v) || v.Besieged || v.Kind == PlaceKind.Lair || v.Holder.Fauna) continue;
                         if (!string.Equals(v.Holder.Bloc, u.Holder.Bloc, StringComparison.Ordinal)) continue;
                         if (surplusBloc < 1.0 && v.Feeds > 0) continue;
+                        // 0.16.0: a sleeping place gets only what its next repair takes, and only when no town needs the load
+                        bool repair = v.Asleep && g == Good.Materials && v.Stock[(int)g] < v.RepairMaterials;
+                        if (v.Asleep && !repair) continue;
                         if (Goods.IsFood(g) && !v.Culture.Eats(g)) continue; // claim C6
                         double dx = u.X - v.X, dz = u.Z - v.Z;
-                        if (dx * dx + dz * dz > maxDist2) continue;
+                        if (dx * dx + dz * dz > maxDist2 || v.Counted != null) continue;
 
                         double capV = Cap(v, g);
                         if (capV < 2) continue;
                         double stockV = Goods.IsFood(g) ? AllowedFood(v) : v.Stock[(int)g];
                         double refCap = Goods.IsFood(g) ? FoodCap(v) : capV;
                         double needDays = DailyNeed(v, g) * Cfg.NeedReserveDays;
-                        if (stockV >= Cfg.BlocNeedCapFrac * refCap && stockV >= needDays) continue;
+                        if (!repair && stockV >= Cfg.BlocNeedCapFrac * refCap && stockV >= needDays) continue;
 
                         double room = capV - v.Stock[(int)g];
                         if (room < 1.0) continue;
 
-                        double urgency = 1.0 - stockV / Math.Max(1.0, refCap);
+                        double urgency = repair ? RepairUrgency : 1.0 - stockV / Math.Max(1.0, refCap);
                         if (urgency <= bestScore) continue;
 
-                        pathChecks++;
-                        var route = Roads.FindPath(u.Id, v.Id, id => CanPass(id, u.Holder.Faction), Cfg, Cfg.MaxRouteCost);
+                        var route = Route(u, v, ref pathChecks);
                         if (route is { } r) { bestDest = v; bestPath = r.Path; bestScore = urgency; isBlocDispatch = true; }
                     }
                 }
@@ -1102,11 +1159,11 @@ public sealed class SupplyWorld
                     foreach (var v in _nodes)
                     {
                         if (pathChecks >= MaxPathChecksPerStep) break;
-                        if (ReferenceEquals(u, v) || v.Besieged || v.Kind == PlaceKind.Lair || v.Holder.Fauna) continue;
+                        if (ReferenceEquals(u, v) || v.Asleep || v.Besieged || v.Kind == PlaceKind.Lair || v.Holder.Fauna) continue;
                         if (string.IsNullOrEmpty(v.Holder.Faction) || Hostile(u.Holder.Faction, v.Holder.Faction)) continue;
                         if (Goods.IsFood(g) && !v.Culture.Eats(g)) continue; // claim C6
                         double dx = u.X - v.X, dz = u.Z - v.Z;
-                        if (dx * dx + dz * dz > maxDist2) continue;
+                        if (dx * dx + dz * dz > maxDist2 || v.Counted != null) continue;
 
                         double capV = Cap(v, g);
                         double room = capV - v.Stock[(int)g];
@@ -1119,8 +1176,7 @@ public sealed class SupplyWorld
                         if (isShort && Goods.IsFood(g)) ratio = HungryFirst + need;
                         if (ratio <= bestScore) continue;
 
-                        pathChecks++;
-                        var route = Roads.FindPath(u.Id, v.Id, id => CanPass(id, u.Holder.Faction), Cfg, Cfg.MaxRouteCost);
+                        var route = Route(u, v, ref pathChecks);
                         if (route is { } r) { bestDest = v; bestPath = r.Path; bestScore = ratio; priceLed = !isShort; }
                     }
                 }
@@ -1168,18 +1224,17 @@ public sealed class SupplyWorld
                     foreach (var v in _nodes)
                     {
                         if (pathChecks >= MaxPathChecksPerStep) break;
-                        if (ReferenceEquals(u, v) || v.Besieged || v.Kind == PlaceKind.Lair || v.Holder.Fauna) continue;
+                        if (ReferenceEquals(u, v) || v.Asleep || v.Besieged || v.Kind == PlaceKind.Lair || v.Holder.Fauna) continue;
                         if (!v.Culture.ContrabandIllegal || v.Culture.ContrabandMarkup <= 1.0) continue;
                         double dx = u.X - v.X, dz = u.Z - v.Z;
-                        if (dx * dx + dz * dz > maxDist2) continue;
+                        if (dx * dx + dz * dz > maxDist2 || v.Counted != null) continue;
                         double capV = Cap(v, Good.Contraband);
                         double room = capV - v.Stock[(int)Good.Contraband];
                         if (capV < 2 || room < 1.0 || v.Stock[(int)Good.Contraband] >= Cfg.SmuggleNeedCapFrac * capV) continue;
 
                         double profit = v.Culture.ContrabandMarkup * PriceMultiplier(v, Good.Contraband);
                         if (profit <= bestProfit) continue;
-                        pathChecks++;
-                        var route = Roads.FindPath(u.Id, v.Id, id => CanPass(id, u.Holder.Faction), Cfg, Cfg.MaxRouteCost);
+                        var route = Route(u, v, ref pathChecks);
                         if (route is { } r) { bestTarget = v; bestRoute = r.Path; bestProfit = profit; }
                     }
                     if (bestTarget != null && bestRoute != null && bestRoute.Length >= 2)
@@ -1210,6 +1265,26 @@ public sealed class SupplyWorld
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The way from <paramref name="u"/> to <paramref name="v"/>, counted against the step's route checks. 0.19.2: in a world with more places
+    /// than <see cref="SupplyConfig.WideSearchPlaces"/>, one search outward from the sender finds everywhere it can reach, and places it can't
+    /// cost no check. Nine of ten checks went to those, so an overhaul's larger world came round to each farm too seldom to send its food. Never
+    /// used in the base game's world, so its trade stays as it was balanced.
+    /// </summary>
+    (string[] Path, double Cost)? Route(Node u, Node v, ref int pathChecks)
+    {
+        if (_nodes.Count > Cfg.WideSearchPlaces)
+        {
+            if (_inReach == null) { pathChecks++; PathChecks++; _inReach = Roads!.Reachable(u.Id, id => CanPass(id, u.Holder.Faction), Cfg, Cfg.MaxRouteCost); }
+            if (!_inReach.Contains(v.Id)) return null;
+        }
+        pathChecks++;
+        PathChecks++;
+        var route = Roads!.FindPath(u.Id, v.Id, id => CanPass(id, u.Holder.Faction), Cfg, Cfg.MaxRouteCost);
+        if (route == null) PathMisses++;
+        return route;
     }
 
     public bool CanPass(string nodeId, string faction)
@@ -1256,6 +1331,7 @@ public sealed class SupplyWorld
             MixStr(n.Id);
             foreach (double d in n.Stock) Mix(d);
             Mix(n.Hunger); Mix(n.RecoveryHours); Mix(n.Treasury);
+            if (n.Counted != null) { MixLong(n.Residents); MixLong(n.Soldiers); }
         }
         foreach (var a in new[] { Opening, Made, In, Used, Out, Lost }) foreach (double d in a) Mix(d);
         Mix(MoneyOpening); Mix(MoneyIn); Mix(MoneyOut); Mix(MoneySink);

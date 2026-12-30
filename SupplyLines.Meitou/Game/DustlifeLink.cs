@@ -23,6 +23,15 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
     public int AttacksUnderWay => _attacks.Count;
     public int ConquestsApplied;
 
+    /// <summary>0.16.0: puts a new holder (a faction id, "" for nobody) in charge of a place; the flag says it was taken just now. Null: holders
+    /// are not followed.</summary>
+    public Action<Node, string, bool>? TakeOver { get; set; }
+    /// <summary>A change of holder counts once it has stood a game day: a place can change hands three times in as many days.</summary>
+    public const double HolderHours = 24;
+    readonly HashSet<string> _seenHolders = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (string Holder, double Since)> _differs = new(StringComparer.Ordinal);
+    public int HoldersFollowed;
+
     public bool Bound => _bound;
     public int Syncs, BesiegedCount, WarEventsRead, RaidsApplied, Failed;
 
@@ -58,6 +67,8 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
             {
                 old = true;
                 _attacks.Clear();
+                _seenHolders.Clear();
+                _differs.Clear();
                 _lastGen = gen;
                 _lastSeq = 0;
             }
@@ -74,6 +85,7 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
                     bool b = row.TryGetValue("Besieged", out var bv) && bv is true;
                     world.SetBesieged(nodeId, b);
                     if (b) besieged++;
+                    if (TakeOver != null && row.TryGetValue("Holder", out var hv) && hv is string holder) FollowHolder(node, holder, world.Hours);
                 }
                 BesiegedCount = besieged;
             }
@@ -116,6 +128,24 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
         }
     }
 
+    /// <summary>0.16.0: the war's holder, where it differs from ours. The first look after a start or a load takes what the war had settled
+    /// before at once; later changes wait <see cref="HolderHours"/>.</summary>
+    void FollowHolder(Node node, string holder, double now)
+    {
+        bool first = _seenHolders.Add(node.Id);
+        if (node.IsPlayerBase || string.Equals(holder, node.Holder.Faction ?? "", StringComparison.Ordinal)) { _differs.Remove(node.Id); return; }
+        if (first && holder.Length > 0) { HoldersFollowed++; TakeOver!(node, holder, false); return; }
+        if (!_differs.TryGetValue(node.Id, out var d) || d.Holder != holder)
+        {
+            _differs[node.Id] = (holder, first ? double.PositiveInfinity : now);   // "" at the first look: Dustlife may just not know the holder
+            return;
+        }
+        if (!(now - d.Since >= HolderHours)) return;
+        _differs.Remove(node.Id);
+        HoldersFollowed++;
+        TakeOver!(node, holder, true);
+    }
+
     /// <summary>Raiders and conquerors take goods when they have won, not when they set off; beaten back or never seen again, they take nothing.
     /// A conquest takes goods only while loot travels: without that it costs the town's stores nothing, as before 0.14.0.</summary>
     void FollowAttack(SupplyWorld world, string key, IReadOnlyDictionary<string, object> ev, bool old, bool lootTravels)
@@ -138,13 +168,17 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
             case "siege_broken":
                 if (known && S("Other") is var gone && (gone.Length == 0 || gone == a.Faction)) _attacks.Remove(node);
                 return;
+            case "raid_left":                                              // a raid that didn't beat the defenders
+                if (known && a.Raid && a.Faction == faction) _attacks.Remove(node);
+                return;
         }
+        bool sacked = key == "raid_sacked";                                // 0.15.4: a minor faction's raid that won (Dustlife 0.12.0+); it names the raiders itself
         bool took = key == "took" || key.StartsWith("took_", StringComparison.Ordinal);
-        if (key != "overrun" && !took) return;
+        if (key != "overrun" && !took && !sacked) return;
         _attacks.Remove(node);
-        string winner = took ? faction : known && a.There ? a.Faction : "";
+        string winner = took || sacked ? faction : known && a.There ? a.Faction : "";
         if (old || winner.Length == 0) return;
-        bool raid = known && a.Raid && a.Faction == winner;
+        bool raid = sacked || (known && a.Raid && a.Faction == winner);
         if (!raid && !lootTravels) return;
         string? home = lootTravels && world.Find(node) is { } hit ? world.RaiderHome(winner, hit)?.Id : null;
         if (world.ApplyRaidShock(node, home, world.Cfg.RaidLossFrac, winner) <= 0) return;
@@ -152,5 +186,5 @@ public sealed class DustlifeLink(Func<Type?>? find = null)
     }
 
     public string Summary() =>
-        $"Dustlife: {(_bound ? "linked" : "not found")}, {Syncs} syncs, {BesiegedCount} besieged, {WarEventsRead} war alerts, goods taken by {RaidsApplied} raids and {ConquestsApplied} conquests, {Failed} failed";
+        $"Dustlife: {(_bound ? "linked" : "not found")}, {Syncs} syncs, {BesiegedCount} besieged, {HoldersFollowed} captures followed, {WarEventsRead} war alerts, goods taken by {RaidsApplied} raids and {ConquestsApplied} conquests, {Failed} failed";
 }

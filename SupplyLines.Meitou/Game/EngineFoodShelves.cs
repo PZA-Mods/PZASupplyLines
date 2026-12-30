@@ -1,7 +1,7 @@
 // PZA's Supply Lines for Meitou: live Meitou adapter for FoodShelves (0.10.3). Author: PZA. Licence: GPLv3 or later.
 //
 // A building shop's goods live in its stock containers (Shop.Containers, fixture ids; Fixture.Contents). The trade window keeps a copy built
-// when the trade opens, so a cut waits while a player character stands within NearMetres of the trader. Player squads are never touched.
+// when the trade opens, so a cut waits while a player character stands within NearUnits of the trader. Player squads are never touched.
 using System.Numerics;
 using Meitou.Simulation;
 using Meitou.Simulation.Items;
@@ -11,7 +11,8 @@ namespace PZA.SupplyLines.Meitou.Game;
 public sealed class EngineFoodShelves(World world, string[] siteNodeIds, Func<string, Good?> classify, IReadOnlyList<Vector2> playerPos)
     : IShelfHost
 {
-    public const float NearMetres = 60f;
+    /// <summary>60 m: the world's units are decimetres (0.15.4; it was 60 units, 6 m).</summary>
+    public const float NearUnits = 600f;
 
     readonly Dictionary<int, List<ItemInstance>> _stacks = [];
 
@@ -29,7 +30,7 @@ public sealed class EngineFoodShelves(World world, string[] siteNodeIds, Func<st
     {
         if (playerPos.Count == 0) return false;
         var table = world.Characters;
-        float near2 = NearMetres * NearMetres;
+        float near2 = NearUnits * NearUnits;
         for (int s = 0; s < table.HighWater; s++)
         {
             if (!table.Next[s].Alive || table.Cold(s) is not { } c || c.SquadId != squadId) continue;

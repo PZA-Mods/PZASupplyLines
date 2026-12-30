@@ -30,7 +30,7 @@ public enum PlaceKind { Base, Resource, Territory, Lair }
 /// whether it works slaves, and whether it is fauna (fauna make nothing).</summary>
 public sealed record Profile(string Faction, string Bloc, double FoodMult = 1, double ArmsMult = 1, bool Slaver = false, bool Fauna = false);
 
-/// <summary>A trade culture, as far as eating goes: the food lines it won't eat (a line is out when the culture forbids every item in it).</summary>
+/// <summary>A trade culture, as far as eating goes: the food lines it won't eat (a line is out when the culture forbids more than half of its foods).</summary>
 public sealed record Culture
 {
     int _noEatMask;
@@ -104,6 +104,19 @@ public sealed class Node(string id, PlaceKind kind, Profile holder, Culture cult
     public double Treasury { get; set; }
     /// <summary>Layer 4: true when this place is a player-built outpost joined to the road network.</summary>
     public bool IsPlayerBase { get; set; }
+    /// <summary>0.18.0: what was really counted in this player town this hour; null: its stock and people are Supply Lines' own estimate.
+    /// Set through <see cref="SupplyWorld.SetCounted"/>, never saved.</summary>
+    public TownCount? Counted { get; internal set; }
+    /// <summary>0.16.0: people live here but nothing is grown, sold or made (a lab, a robot garrison, a beast tower). Set when the places are
+    /// built and when a place changes hands (never saved).</summary>
+    public bool Workless { get; set; }
+    /// <summary>0.16.0: the place grows, sells, digs or makes something.</summary>
+    public bool HasWork => Smithy > 0 || Array.Exists(Make, m => m > 0);
+    /// <summary>0.16.0: a place without work is asleep: it keeps its stock but eats nothing, has no famine, no upkeep and no trade. Rebuilt
+    /// ruins (they make something) and player bases are awake.</summary>
+    public bool Asleep => Workless && !IsPlayerBase && !Array.Exists(Make, m => m > 0);
+    /// <summary>0.16.0: materials the next repair of its ruins takes (0: nothing to repair); the one thing caravans still bring a sleeping place.</summary>
+    public double RepairMaterials { get; set; }
     /// <summary>0.14.0: goods carried in from other places since the world was built, in total (what <see cref="Prosperity"/> reads; not saved).</summary>
     public double Arrived;
     /// <summary>Last game hour a famine event was emitted here (avoids per-step dictionary lookups).</summary>
@@ -129,7 +142,13 @@ public sealed class SupplyConfig
     /// grows the rest times <see cref="RegionSurplus"/>, and caravans carry it. A faction with no farm feeds its towns from its market
     /// towns (bases with a food shop: the capital supplies the kingdom). Off: 0.9.1's every place for itself.</summary>
     public bool Regions = true;
-    public double RegionLocalShare = 0.4, RegionSurplus = 1.25, FarmOwnMult = 1.25;
+    /// <summary>0.16.0: 0.15 (was 0.4): towns live more off their caravans, so trade goes on once the stores have filled.</summary>
+    public double RegionLocalShare = 0.15, RegionSurplus = 1.25, FarmOwnMult = 1.25;
+    /// <summary>0.16.0: building materials are made to match what the working places wear out (before: a flat amount, about a quarter of the
+    /// use, so every store ran dry within two months). A place with a quarry of its bloc within a caravan's reach makes this share itself
+    /// (salvage, timber), and the quarry cuts the rest times <see cref="MaterialsSurplus"/>; with no quarry in reach a place makes it all.
+    /// A quarry makes <see cref="MaterialsOwnMult"/> times its own use besides. The flat rates stay the least a place makes.</summary>
+    public double MaterialsLocalShare = 0.15, MaterialsSurplus = 1.25, MaterialsOwnMult = 1.25;
     /// <summary>Days of the food a place grows for its region it can store.</summary>
     public double FeedStoreDays = 10;
     /// <summary>0.10: foraged food (the subsistence floor) is short rations: a town below its floor still eats and never empties, but only
@@ -142,6 +161,8 @@ public sealed class SupplyConfig
 
     // Layer 2: roads and caravans (design section 3; Assumptions for the balance runner)
     public int MaxCaravans = 60;
+    /// <summary>0.19.2: in a world with more places than this, a sender looks up everything in reach at once (the base game has 256 places).</summary>
+    public int WideSearchPlaces = 300;
     public double PackSize = 20.0;
     public double CaravanSpeed = 4909.0;                          // walk speed 45 x 109.1 real s / game hour
     public double BlocSurplusCapFrac = 0.65;
@@ -173,6 +194,9 @@ public sealed class SupplyConfig
     // Layer 6: siege and raid shocks (design sections 2, 3, 6)
     public double SiegeRecoveryHours = 24.0 * 7.0;                // 7 days of 2x materials upkeep after a siege lifts
     public double RaidRecoveryHours = 24.0 * 2.0;                 // 2 days of 2x materials upkeep after a town raid
+    /// <summary>0.16.0: a besieged town eats this much more (the people of its farms and roads shelter inside) and cannot forage: its food can
+    /// really run out.</summary>
+    public double SiegeFoodMult = 1.5;
     public double SiegeArmsMult = 2.0;                            // garrison arms wear multiplier while besieged
     public double SiegeMaterialsMult = 1.5;                       // wall/gate materials wear multiplier while besieged
     public double RaidLossFrac = 0.20;                            // default fraction of stock raided/destroyed in a town raid
