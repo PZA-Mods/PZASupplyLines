@@ -43,14 +43,22 @@ static class TradeMapSource
     public static TradeMapSnapshot? Shown(SupplySettings settings, IReadOnlyList<TownKnowledge>? towns)
     {
         var all = Current();
-        if (all is null || towns is null || !settings.KnownPlacesOnly) return all;
+        if (all is null || towns is null || !settings.KnownPlacesOnly)
+        {
+            // Drop retained references while the filtered view is not used, so the next enable rebuilds from current inputs.
+            s_all = null;
+            s_known = null;
+            s_towns = [];
+            s_lastTownsRef = null;
+            return all;
+        }
         if (!ReferenceEquals(all, s_all) || s_known is null || (!ReferenceEquals(towns, s_lastTownsRef) && !TownsEqual(s_towns, towns)))
         {
-            s_lastTownsRef = towns;
             s_towns = [.. towns];
             var found = s_towns;
             (s_all, s_known) = (all, all.KnownOnly(site => TownSight.Knows(found, site)));
         }
+        s_lastTownsRef = towns;
         return s_known;
     }
 }
@@ -74,13 +82,19 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
     }
 
     TradeMapSnapshot? _lastSnap;
-    UiMapMarker[] _cachedMarkers = [];
+    IReadOnlyList<UiMapMarker> _cachedMarkers = Array.Empty<UiMapMarker>();
+
+    void ClearCache()
+    {
+        _lastSnap = null;
+        _cachedMarkers = Array.Empty<UiMapMarker>();
+    }
 
     IEnumerable<UiMapMarker> BuildMarkers(UiMapContext context)
     {
-        if (!settings.Enabled || !settings.MapCaravans || admin?.Off == true) return [];
+        if (!settings.Enabled || !settings.MapCaravans || admin?.Off == true) { ClearCache(); return []; }
         var snap = TradeMapSource.Shown(settings, context.Snapshot.Towns);
-        if (snap == null || snap.Caravans.Length == 0) return [];
+        if (snap == null || snap.Caravans.Length == 0) { ClearCache(); return []; }
         if (ReferenceEquals(snap, _lastSnap)) return _cachedMarkers;
 
         var list = new List<UiMapMarker>(snap.Caravans.Length);
@@ -106,7 +120,7 @@ sealed class TradeMapMarkers(SupplySettings settings, PzaSwitch? admin) : IUiExt
                 Scale: c.Treasure ? 1.0f : 0.65f));
         }
         _lastSnap = snap;
-        _cachedMarkers = [.. list];
+        _cachedMarkers = list;
         return _cachedMarkers;
     }
 }

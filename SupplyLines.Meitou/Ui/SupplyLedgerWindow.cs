@@ -10,7 +10,7 @@ public static class SupplyLedgerWindow
 {
     const string Id = "pza.supplylines.ledger";
     static PzaWindow? s_window;
-    static long s_lastRefreshTick;
+    static long s_lastRefreshTick = -1000;
     static string s_header = "Supply Lines: waiting for world...";
     static List<string> s_shortages = [];
     static List<string> s_caravans = [];
@@ -71,9 +71,11 @@ public static class SupplyLedgerWindow
 
     static void RefreshSnapshot(bool force = false)
     {
+        s_lastRefreshTick = Environment.TickCount64;
         var player = PzaUi.Player;
         if (LedgerRemote.Joined(player))
         {
+            // A joined client only ever shows what the server sent (or the waiting line); it never builds or publishes a local world view.
             if (LedgerRemote.From(player) is { } sent) { Show(sent); return; }
             if (!s_saidServer) { s_saidServer = true; PzaUi.Log?.Invoke($"multiplayer: {Strings.LedgerOnServer}"); }
             Show(Empty($"Supply Lines: {Strings.LedgerOnServer}", Strings.LedgerOnServer));
@@ -81,7 +83,7 @@ public static class SupplyLedgerWindow
         }
         s_saidServer = false;
         if (!EconomyApi.Active) { Show(Empty("Supply Lines: inactive (start or load a game)", "No active world.")); return; }
-        Show((force ? Build() : LedgerPublisher.Current()) ?? Empty("Supply Lines: inactive (start or load a game)", "No active world."));
+        Show((force ? LedgerPublisher.RefreshNow() : LedgerPublisher.Current()) ?? Empty("Supply Lines: inactive (start or load a game)", "No active world."));
     }
 
     static LedgerView Empty(string header, string line) => new(header, [line], [line], [line], [line], [line], [line]);
@@ -273,14 +275,10 @@ public static class SupplyLedgerWindow
         return lines.Count == 0 ? ["No buildings are being repaired. When a quake, shells or a siege break one in a village or outpost, its people repair it with delivered building materials."] : lines;
     }
 
-    static void Bind(UiBindings b)
+    internal static void Bind(UiBindings b)
     {
         long now = Environment.TickCount64;
-        if (now - s_lastRefreshTick >= 1000)
-        {
-            s_lastRefreshTick = now;
-            RefreshSnapshot();
-        }
+        if (now - s_lastRefreshTick >= 1000) RefreshSnapshot();
         b.Text["lbHeader"] = s_header;
         b.Text["btnRefresh"] = "Refresh";
         b.Text["btnClose"] = "Close";
@@ -294,9 +292,9 @@ public static class SupplyLedgerWindow
         PzaWindow.Enable(b, "btnRefresh", "btnClose");
     }
 
-    static void OnEvent(MyGuiEvent e)
+    internal static void OnEvent(MyGuiEvent e)
     {
         if (e.Action == "btnClose") Close();
-        else if (e.Action == "btnRefresh") { s_lastRefreshTick = 0; RefreshSnapshot(force: true); }
+        else if (e.Action == "btnRefresh") RefreshSnapshot(force: true);
     }
 }

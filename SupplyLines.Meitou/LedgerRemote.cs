@@ -17,7 +17,7 @@ public static class LedgerRemote
         var (t, name) = key;
         var param = Expression.Parameter(typeof(object), "from");
         var cast = Expression.Convert(param, t);
-        if (t.GetProperty(name, Members) is { GetMethod: not null } prop)
+        if (t.GetProperty(name, Members) is { GetMethod: not null } prop && prop.GetIndexParameters().Length == 0)
             return Expression.Lambda<Func<object, object?>>(Expression.Convert(Expression.Property(cast, prop), typeof(object)), param).Compile();
         if (t.GetField(name, Members) is { } field)
             return Expression.Lambda<Func<object, object?>>(Expression.Convert(Expression.Field(cast, field), typeof(object)), param).Compile();

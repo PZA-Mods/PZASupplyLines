@@ -143,6 +143,13 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
         }
     }
 
+    // The simulated caravan is gone. Release orders now, then give the platoon back once it unloads.
+    void Retire(ICaravanHost host, int id)
+    {
+        host.Release(id);
+        if (host.CanGiveBack) _done.Add(id);
+    }
+
     void Relink(SupplyWorld world, ICaravanHost host)
     {
         _relinked = true;
@@ -158,7 +165,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             if (cid < 0) continue;
             if (world.FindCaravan(cid) is not { } c)
             {
-                if (host.CanGiveBack) { _done.Add(platoonId); host.Release(platoonId); }      // delivered before the save
+                Retire(host, platoonId);      // delivered before the save
                 continue;
             }
             c.External = true;
@@ -174,7 +181,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
         foreach (var (cid, platoonId) in _platoonOf.ToList())
         {
             var c = world.FindCaravan(cid);
-            if (c == null) { host.Release(platoonId); _platoonOf.Remove(cid); _farCount.Remove(cid); continue; }
+            if (c == null) { Retire(host, platoonId); _platoonOf.Remove(cid); _farCount.Remove(cid); continue; }
 
             var state = host.Look(platoonId);
             if (state == null || state.Value.Dead || state.Value.Size <= 0)
@@ -194,8 +201,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
                 // the rich caravan's cats (and a raid's loot) are in its bags, so it counts as safe only out of the player's sight
                 if (Vector2.Distance(pos, goal) <= Cfg.GoalRadius && (!(c.Treasure || c.Loot) || !host.Loaded(platoonId) || !host.CanGiveBack))
                 {
-                    if (!host.CanGiveBack) host.Release(platoonId);
-                    else if (host.Loaded(platoonId) || !host.GiveBack(platoonId)) { host.Release(platoonId); _done.Add(platoonId); }
+                    if (!host.CanGiveBack || host.Loaded(platoonId) || !host.GiveBack(platoonId)) Retire(host, platoonId);
                     world.ArriveExternal(cid);
                     _platoonOf.Remove(cid);
                     _farCount.Remove(cid);
@@ -335,7 +341,13 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             for (int i = 0; i < _guardSnap.Count; i++)
             {
                 var (guard, cid) = _guardSnap[i];
-                if (host.Look(guard) is not { Dead: false, Size: > 0 } g) { _guards.Remove(guard); _guardGoal.Remove(guard); continue; }
+                if (host.Look(guard) is not { Dead: false, Size: > 0 } g)
+                {
+                    host.Release(guard);
+                    _guards.Remove(guard);
+                    _guardGoal.Remove(guard);
+                    continue;
+                }
                 if (_platoonOf.TryGetValue(cid, out int pid) && host.Look(pid) is { Dead: false, Size: > 0 } c)
                 {
                     if (_fight.ContainsKey(cid)) continue;
