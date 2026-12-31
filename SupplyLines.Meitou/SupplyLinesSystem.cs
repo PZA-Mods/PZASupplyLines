@@ -152,7 +152,10 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _purseScaler.Step(_world, _purseHost);
 
         if (settings.FoodShelves && _shelfHost != null)
+        {
             _shelves.Step(id => _townFed.Fed(id), _shelfHost);              // 0.10.3: a hungry town's food shops restock less food
+            _shelfHost.ClearStacks();
+        }
 
         if (_playerBaseHost != null)
             _playerBaseSync.Sync(_world, _playerBaseHost, _names, log);

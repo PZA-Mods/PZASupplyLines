@@ -53,31 +53,42 @@ public sealed record LedgerView(string Header, IReadOnlyList<string> Shortages, 
     }
 }
 
-/// <summary>The view the server publishes: rebuilt when the world has stepped, else the same instance.</summary>
+/// <summary>The host window and snapshot source share one view. Same-hour trades age out after one second.</summary>
 public static class LedgerPublisher
 {
     static LedgerView? s_view;
-    static (long, double, bool) s_stamp;
+    static (long Generation, double Hours, bool SwitchedOff, long Revision) s_stamp;
+    static long s_builtAt;
+    static volatile bool s_switchedOff;
     /// <summary>Set by the world's system: an admin has switched Supply Lines off (the ledger's header says so).</summary>
-    public static bool SwitchedOff { get; set; }
+    public static bool SwitchedOff { get => s_switchedOff; set => s_switchedOff = value; }
 
-    public static LedgerView? Current()
+    public static LedgerView? Current() => Read(Environment.TickCount64);
+    internal static LedgerView? RefreshNow() => Read(Environment.TickCount64, force: true);
+
+    // Serialize rebuilds with Attach, including resets to the same hour in the same game.
+    internal static LedgerView? Read(long now, bool force = false)
     {
-        try
+        lock (EconomyApi.Gate)
         {
             if (!EconomyApi.Active) return s_view = null;
             var (generation, hours) = EconomyApi.Stamp;
-            var stamp = (generation, hours, SwitchedOff);
-            if (s_view == null || stamp != s_stamp)
+            var stamp = (generation, hours, SwitchedOff, EconomyApi.Revision);
+            if (!force && s_view != null && stamp == s_stamp && now - s_builtAt < 1000) return s_view;
+            try
             {
+                var view = Ui.SupplyLedgerWindow.Build();
+                if (stamp.Revision != EconomyApi.Revision) return null;
+                if (EconomyApi.Stamp != (generation, hours) || SwitchedOff != stamp.SwitchedOff) return view;
                 s_stamp = stamp;
-                s_view = Ui.SupplyLedgerWindow.Build();
+                s_builtAt = now;
+                return s_view = view;
             }
-            return s_view;
-        }
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
-            return s_view;      // a source that throws is stopped for the rest of the game
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // A throwing source is stopped for the rest of the game. Never reuse another world's view.
+                return s_stamp.Revision == EconomyApi.Revision ? s_view : null;
+            }
         }
     }
 }

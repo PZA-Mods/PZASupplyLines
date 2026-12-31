@@ -30,7 +30,9 @@ public static class EconomyApi
     static Func<string, string?>? s_caravanWord;
     static volatile string? s_bankSummary;
     static volatile TradeMapSnapshot? s_map;
+    internal static readonly object Gate = new();
     static long s_generation;
+    static long s_revision;
 
     /// <summary>0.11.0: immutable snapshot of road edges and active caravans for lock-free World Map rendering.</summary>
     public static TradeMapSnapshot? MapSnapshot => s_map;
@@ -49,34 +51,31 @@ public static class EconomyApi
 
     internal static long NewWorld()
     {
-        s_world = null;
-        s_names = null;
-        s_catalog = null;
-        s_rebuilder = null;
-        s_fed = null;
-        s_towns = null;
-        s_enabled = null;
-        s_factionName = null;
-        s_caravanWord = null;
-        s_bankSummary = null;
-        s_map = null;
-        return ++s_generation;
+        lock (Gate)
+        {
+            Attach(null, null);
+            return ++s_generation;
+        }
     }
 
     internal static void Attach(SupplyWorld? world, IReadOnlyDictionary<string, string>? names, Game.ItemCatalog? catalog = null,
         RuinRebuilder? rebuilder = null, TownFed? fed = null, Func<bool>? isEnabled = null, Prosperity? towns = null,
         Func<string, string?>? factionName = null, Func<string, string?>? caravanWord = null)
     {
-        s_world = world;
-        s_names = names;
-        s_catalog = world == null ? null : catalog;
-        s_rebuilder = world == null ? null : rebuilder;
-        s_fed = world == null ? null : fed;
-        s_towns = world == null ? null : towns;
-        s_enabled = world == null ? null : isEnabled;
-        s_factionName = world == null ? null : factionName;
-        s_caravanWord = world == null ? null : caravanWord;
-        if (world == null) { s_map = null; s_bankSummary = null; }
+        lock (Gate)
+        {
+            s_world = world;
+            s_names = names;
+            s_catalog = world == null ? null : catalog;
+            s_rebuilder = world == null ? null : rebuilder;
+            s_fed = world == null ? null : fed;
+            s_towns = world == null ? null : towns;
+            s_enabled = world == null ? null : isEnabled;
+            s_factionName = world == null ? null : factionName;
+            s_caravanWord = world == null ? null : caravanWord;
+            if (world == null) { s_map = null; s_bankSummary = null; }
+            s_revision++;
+        }
     }
 
     /// <summary>v9 (0.17.1): what somebody in the town tells the player's squad of a caravan on its way to a place the squad has not found; ""
@@ -163,7 +162,9 @@ public static class EconomyApi
     }
 
     public static long Generation => s_generation;
-    /// <summary>Changes when the world steps or is replaced (what <see cref="LedgerPublisher"/> rebuilds on).</summary>
+    /// <summary>In-memory counter bumped on every attach, detach or new world (covers resets at the same hour; never saved or hashed).</summary>
+    internal static long Revision => s_revision;
+    /// <summary>Stamp part of what <see cref="LedgerPublisher"/> rebuilds on (together with <see cref="Revision"/> and its 1 s interval).</summary>
     internal static (long, double) Stamp => (s_generation, s_world?.Hours ?? 0);
     public static bool Active => s_world != null;
     public static bool IsSupplySquad(string? tag) => tag != null && tag.StartsWith(CaravanTagPrefix, StringComparison.Ordinal);

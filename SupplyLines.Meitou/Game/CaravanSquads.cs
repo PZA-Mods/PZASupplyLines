@@ -80,6 +80,9 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
 
     readonly Dictionary<long, int> _platoonOf = [];
     readonly Dictionary<long, int> _farCount = [];
+    readonly List<long> _goneFight = [];
+    readonly List<int> _allBuf = [];
+    readonly List<(int Guard, long Caravan)> _guardSnap = [];
     bool _relinked;
 
     public long HandedOver, LostWithSquad, ArrivedWithSquad, GivenBack, Relinked;
@@ -140,6 +143,13 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
         }
     }
 
+    // The simulated caravan is gone. Release orders now, then give the platoon back once it unloads.
+    void Retire(ICaravanHost host, int id)
+    {
+        host.Release(id);
+        if (host.CanGiveBack) _done.Add(id);
+    }
+
     void Relink(SupplyWorld world, ICaravanHost host)
     {
         _relinked = true;
@@ -155,7 +165,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             if (cid < 0) continue;
             if (world.FindCaravan(cid) is not { } c)
             {
-                if (host.CanGiveBack) { _done.Add(platoonId); host.Release(platoonId); }      // delivered before the save
+                Retire(host, platoonId);      // delivered before the save
                 continue;
             }
             c.External = true;
@@ -171,7 +181,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
         foreach (var (cid, platoonId) in _platoonOf.ToList())
         {
             var c = world.FindCaravan(cid);
-            if (c == null) { _platoonOf.Remove(cid); _farCount.Remove(cid); continue; }
+            if (c == null) { Retire(host, platoonId); _platoonOf.Remove(cid); _farCount.Remove(cid); continue; }
 
             var state = host.Look(platoonId);
             if (state == null || state.Value.Dead || state.Value.Size <= 0)
@@ -191,7 +201,7 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
                 // the rich caravan's cats (and a raid's loot) are in its bags, so it counts as safe only out of the player's sight
                 if (Vector2.Distance(pos, goal) <= Cfg.GoalRadius && (!(c.Treasure || c.Loot) || !host.Loaded(platoonId) || !host.CanGiveBack))
                 {
-                    if (host.CanGiveBack && (host.Loaded(platoonId) || !host.GiveBack(platoonId))) { host.Release(platoonId); _done.Add(platoonId); }
+                    if (!host.CanGiveBack || host.Loaded(platoonId) || !host.GiveBack(platoonId)) Retire(host, platoonId);
                     world.ArriveExternal(cid);
                     _platoonOf.Remove(cid);
                     _farCount.Remove(cid);
@@ -284,17 +294,38 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
     {
         // An order beats every goal of a character's own mind, helping a squad mate included: while anyone in the caravan or its guards fights,
         // nobody holds one of ours (0.13.2; before, only the attacked one stopped and the rest walked on).
-        foreach (long gone in _fight.Keys.Where(k => !_platoonOf.ContainsKey(k)).ToList()) _fight.Remove(gone);
+        if (_fight.Count > 0)
+        {
+            _goneFight.Clear();
+            foreach (long k in _fight.Keys)
+                if (!_platoonOf.ContainsKey(k)) _goneFight.Add(k);
+            for (int i = 0; i < _goneFight.Count; i++) _fight.Remove(_goneFight[i]);
+        }
         foreach (var (id, platoon) in _platoonOf)
         {
-            var all = _guards.Where(g => g.Value == id).Select(g => g.Key).Append(platoon).ToList();
+            _allBuf.Clear();
+            foreach (var (g, cid) in _guards)
+                if (cid == id) _allBuf.Add(g);
+            _allBuf.Add(platoon);
             // a guard squad off on a chase does not hold the caravan up
-            bool Near(int p) => p == platoon || (host.Look(p) is { } a && host.Look(platoon) is { } b && Vector2.Distance(a.Pos, b.Pos) <= Cfg.GuardLeash);
-            if (all.Any(p => host.Fighting(p) && Near(p))) _fight[id] = CalmSteers;
+            bool anyFighting = false;
+            var vanLook = _allBuf.Count > 1 ? host.Look(platoon) : null;
+            for (int i = 0; i < _allBuf.Count; i++)
+            {
+                int p = _allBuf[i];
+                if (!host.Fighting(p)) continue;
+                if (p == platoon || (host.Look(p) is { } a && vanLook is { } b && Vector2.Distance(a.Pos, b.Pos) <= Cfg.GuardLeash))
+                {
+                    anyFighting = true;
+                    break;
+                }
+            }
+            if (anyFighting) _fight[id] = CalmSteers;
             else if (_fight.TryGetValue(id, out int calm)) { if (calm <= 1) _fight.Remove(id); else _fight[id] = calm - 1; }
             if (!_fight.ContainsKey(id)) continue;
             host.StandDown(platoon);
-            foreach (int p in all) if (p != platoon) host.Defend(p, platoon);
+            for (int i = 0; i < _allBuf.Count; i++)
+                if (_allBuf[i] != platoon) host.Defend(_allBuf[i], platoon);
         }
         foreach (var (id, platoon) in _platoonOf)
         {
@@ -303,26 +334,39 @@ public sealed class CaravanSquads(CaravanSquadConfig? cfg = null, CaravanTemplat
             var end = new Vector2((float)town.X, (float)town.Z);
             if (Vector2.Distance(st.Pos, end) > Cfg.GoalRadius / 2) host.March(platoon, end);
         }
-        foreach (var (guard, cid) in _guards.ToList())
+        if (_guards.Count > 0)
         {
-            if (host.Look(guard) is not { Dead: false, Size: > 0 } g) { _guards.Remove(guard); continue; }
-            if (_platoonOf.TryGetValue(cid, out int pid) && host.Look(pid) is { Dead: false, Size: > 0 } c)
+            _guardSnap.Clear();
+            foreach (var kv in _guards) _guardSnap.Add((kv.Key, kv.Value));
+            for (int i = 0; i < _guardSnap.Count; i++)
             {
-                if (_fight.ContainsKey(cid)) continue;
-                host.Escort(guard, pid);
-                if (world.FindCaravan(cid) is not { } live || world.Find(live.To) is not { } dest) continue;
-                var goal = new Vector2((float)dest.X, (float)dest.Z);
-                if (Vector2.Distance(g.Pos, c.Pos) > Cfg.GuardLeash)
+                var (guard, cid) = _guardSnap[i];
+                if (host.Look(guard) is not { Dead: false, Size: > 0 } g)
                 {
-                    var way = goal - c.Pos;                                       // a little ahead, or they would trail behind for ever
-                    goal = c.Pos + way * Math.Min(1, Cfg.GuardLeash / 2 / Math.Max(1, way.Length()));
+                    host.Release(guard);
+                    _guards.Remove(guard);
+                    _guardGoal.Remove(guard);
+                    continue;
                 }
-                if (_guardGoal.TryGetValue(guard, out var last) && Vector2.Distance(last, goal) < Cfg.GuardLeash / 2) continue;
-                _guardGoal[guard] = goal;
-                host.Send(guard, goal);
-                continue;
+                if (_platoonOf.TryGetValue(cid, out int pid) && host.Look(pid) is { Dead: false, Size: > 0 } c)
+                {
+                    if (_fight.ContainsKey(cid)) continue;
+                    host.Escort(guard, pid);
+                    if (world.FindCaravan(cid) is not { } live || world.Find(live.To) is not { } dest) continue;
+                    var goal = new Vector2((float)dest.X, (float)dest.Z);
+                    if (Vector2.Distance(g.Pos, c.Pos) > Cfg.GuardLeash)
+                    {
+                        var way = goal - c.Pos;                                       // a little ahead, or they would trail behind for ever
+                        goal = c.Pos + way * Math.Min(1, Cfg.GuardLeash / 2 / Math.Max(1, way.Length()));
+                    }
+                    if (_guardGoal.TryGetValue(guard, out var last) && Vector2.Distance(last, goal) < Cfg.GuardLeash / 2) continue;
+                    _guardGoal[guard] = goal;
+                    host.Send(guard, goal);
+                    continue;
+                }
+                if (!host.CanGiveBack) { host.Release(guard); _guards.Remove(guard); _guardGoal.Remove(guard); }
+                else if (!host.Loaded(guard) && host.GiveBack(guard)) { _guards.Remove(guard); _guardGoal.Remove(guard); }
             }
-            if (!host.CanGiveBack || (!host.Loaded(guard) && host.GiveBack(guard))) _guards.Remove(guard);
         }
         ReleaseGone();
     }
