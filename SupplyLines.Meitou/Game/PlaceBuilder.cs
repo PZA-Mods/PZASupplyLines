@@ -249,6 +249,68 @@ public static class PlaceReader
         internal readonly Dictionary<string, Good[]> Vendors = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, SquadTemplate?> Squads = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, (SquadTemplate Squad, double Size)?> Sizes = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, bool?> SquadNonEating = new(StringComparer.Ordinal);
+    }
+
+    static readonly HashSet<Good> NoFoodLines = [.. Goods.Food];
+
+    /// <summary>True when every resident character race found for <paramref name="site"/> has hunger rate &lt;= 0 (or is a robot), e.g. Skeleton-only towns/HQs.</summary>
+    static bool AllResidentsNonEating(PopulationData data, TownSite site, ReadCache cache)
+    {
+        var town = site.Town;
+        int fi = town.Faction is { } fid ? data.FactionIndex(fid) : -1;
+        var faction = fi >= 0 ? data.Factions[fi] : null;
+        bool sawAny = false;
+
+        foreach (var e in ResidentHomes.Entries(town, faction))
+        {
+            if (e.V0 <= 0) continue;
+            var res = IsSquadNonEating(data, e.Id, cache);
+            if (res == null) continue;
+            sawAny = true;
+            if (!res.Value) return false;
+        }
+        if (!sawAny)
+        {
+            foreach (var link in town.Residents)
+            {
+                var res = IsSquadNonEating(data, link.Id, cache);
+                if (res == null) continue;
+                sawAny = true;
+                if (!res.Value) return false;
+            }
+        }
+        return sawAny;
+    }
+
+    static bool? IsSquadNonEating(PopulationData data, string squadId, ReadCache cache)
+    {
+        if (cache.SquadNonEating.TryGetValue(squadId, out var cached)) return cached;
+        bool? result = null;
+        if (data.Db.Find(squadId) is { } sqRec)
+        {
+            bool sawRace = false, allNonEating = true;
+            foreach (var listName in new[] { "leader", "squad" })
+            {
+                foreach (var chLink in sqRec.GetReferences(listName))
+                {
+                    if (data.Db.Find(chLink.TargetStringId) is not { } chRec) continue;
+                    foreach (var rLink in chRec.GetReferences("race"))
+                    {
+                        if (data.Db.Find(rLink.TargetStringId) is not { } raceRec) continue;
+                        sawRace = true;
+                        bool nonEating = raceRec.GetBool("is robot", false)
+                            || raceRec.GetFloat("hunger rate", 1f) <= 0.001f;
+                        if (!nonEating) { allNonEating = false; break; }
+                    }
+                    if (!allNonEating) break;
+                }
+                if (!allNonEating) break;
+            }
+            if (sawRace) result = allNonEating;
+        }
+        cache.SquadNonEating[squadId] = result;
+        return result;
     }
 
     /// <summary>Who holds a town: its current version's faction; for a nest, its first resident squad's spawn faction.</summary>
@@ -341,6 +403,8 @@ public static class PlaceReader
             string? holder = HolderOf(data, site);
             bool isFauna = holder != null && fauna.Contains(holder);
             var (culture, contrabandIllegal) = CultureOf(data, catalog, site.Town, holder);
+            if (!isFauna && AllResidentsNonEating(data, site, cache))
+                culture = culture with { Id = culture.Id + "+noneat", NoEat = NoFoodLines };
 
             var farmFood = new HashSet<Good>();
             var shopFood = new HashSet<Good>();

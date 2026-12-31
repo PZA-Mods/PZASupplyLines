@@ -1,5 +1,14 @@
 # PZA's Supply Lines (for Meitou)
 
+> **Version 0.20.3 (branch `release-0.20.3`; 227 unit tests pass; 18/18 fuzz targets pass): stop reporting famine for Skeleton-only factions and isolated hostile strongholds.**
+> - **Non-eating factions (`PlaceBuilder`, `SupplyWorld`)**: towns whose residents are all non-eating races (`is robot` or `hunger rate <= 0.001`, e.g. Black Desert City, Armor King, Skeleton-only factions) are marked `NoEat = Goods.Food` automatically, stopping false food-shortage/famine reports while keeping arms, iron, and materials trade intact.
+> - **Isolated hostile strongholds (`DailyReadout`)**: asleep/lair/fauna/non-eating places and isolated non-working strongholds (such as Tower of Spiders or Tower of Fog) are excluded from daily famine/starving counts unless captured by a working faction.
+
+> **Version 0.20.2 (branch `port-strawma-pr1`, `818bfe8`; 225 unit tests pass; 18/18 fuzz targets pass): performance and caravan release leak fixes (credit: Strawma, PR #1).**
+> - **Caravan platoon & guard release fixes (`CaravanSquads`, `EngineCaravanSquads`)**: releases finished/missing caravans even without despawn support, clears dead/orphaned guard holds and `_guardGoal`/`_defended` entries, reuses `Steer` buffers, and supports optional trailing parameters on `DespawnPlatoon`.
+> - **Faster food-shelf proximity & stack cleanup (`EngineFoodShelves`, `SupplyLinesSystem`)**: checks shop squad members directly instead of scanning the full character table, and clears retained `_stacks` lists after each step.
+> - **Per-frame UI & MP reflection caching (`TradeMapOverlay`, `LedgerRemote`, `EconomyApi`, `LedgerView`, `SupplyLedgerWindow`)**: caches World Map caravan markers per snapshot, compiles cached property getters in `LedgerRemote`, and shares one locked/revision-tracked ledger view between the host window and multiplayer snapshots.
+
 > **Version 0.20.1 (branch `capture-replan`, `9a97f06`; not yet tried in a game; 217 unit tests pass; 18/18 fuzz targets pass): Fiefdom compatibility fixes and Dustlife occupying-guards tooltip update.**
 > - **City Property self-trade guard (`SupplyLinesSystem.ResolveTradeNode` / `Price` / `Traded`)**: trading with your own human-faction shop squad (e.g. a Fiefdom City Property merchant with `Town == -1`) no longer falls back to the host NPC city's stock, price multiplier, or treasury.
 > - **Autonomous resident ring exclusion (`PlayerFactions.IsAutonomous`, `EngineCaravanSquads`, `EngineTreasure`)**: autonomous/independent squads (such as Fiefdom town residents, guards, and City Property staff) are no longer counted as active player positions, so distant Fiefdom settlements do not materialize caravans early, defer food shelf cuts, or block Shinobi Thieves stolen-route stocking.

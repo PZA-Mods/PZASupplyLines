@@ -72,10 +72,10 @@ public sealed class SupplyWorld
 
     public double FoodNeed(Node n) => Cfg.CivFood * Math.Max(0, n.Residents) + Cfg.SoldierFood * Math.Max(0, n.Soldiers);
 
-    /// <summary>0.16.0: what the place eats a day as things stand: nothing asleep, more under siege.</summary>
+    /// <summary>0.16.0: what the place eats a day as things stand: nothing asleep or non-eating (e.g. Skeleton-only); more under siege.</summary>
     public double EatsPerDay(Node n)
     {
-        if (n.Asleep) return 0;
+        if (n.Asleep || !HasEatenLine(n)) return 0;
         double mult = n.Besieged && double.IsFinite(Cfg.SiegeFoodMult) ? Math.Clamp(Cfg.SiegeFoodMult, 0, 10) : 1;
         return FoodNeed(n) * mult;
     }
@@ -165,7 +165,11 @@ public sealed class SupplyWorld
     {
         double s, t;
         if (n.Asleep) return 0;
-        if (key == "food") { s = AllowedFood(n); t = FoodTarget(n); }
+        if (key == "food")
+        {
+            if (!HasEatenLine(n)) return 0;
+            s = AllowedFood(n); t = FoodTarget(n);
+        }
         else if (Goods.TryParse(key, out var g)) { s = n.Stock[(int)g]; t = Goods.IsFood(g) ? FoodTarget(n) : Target(n, g); }
         else return 0;
         return t < 1 ? 0 : Math.Clamp(1 - s / t, 0, 1);
@@ -312,7 +316,7 @@ public sealed class SupplyWorld
             double foodTarget = 0.5 * (Cfg.BaseCap(n.Kind) + Cfg.CapDays * foodNeedDay);
             double foodAfter = Math.Max(0, foodBefore - eaten);
             foodShortage = foodTarget < 1 || n.Counted is { Boxes: 0 } ? 0 : Math.Clamp(1.0 - foodAfter / foodTarget, 0, 1);
-            if (n.Kind != PlaceKind.Lair && !n.Holder.Fauna && foodShortage >= FamineShortageThreshold
+            if (n.Kind != PlaceKind.Lair && !n.Holder.Fauna && HasEatenLine(n) && foodShortage >= FamineShortageThreshold
                 && Hours - n.LastFamineHour >= FamineCooldownHours
                 && (n.Kind == PlaceKind.Base || n.IsPlayerBase || n.HasWork))   // 0.16.0: a hungry raider camp or beast tower is no famine
             {
