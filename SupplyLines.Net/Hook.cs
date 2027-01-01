@@ -21,7 +21,15 @@ public static class Hook
 
     sealed class LedgerSource : ISnapshotSource
     {
-        public object? Publish(World world) => LedgerPublisher.Current();
+        public object? Publish(World world)
+        {
+            // Snapshot extras are only encoded on a server's world (WorldPublish.ModExtrasOf); in single player the Ledger window asks
+            // LedgerPublisher.Current() itself, so don't rebuild the full LedgerView every second for nobody.
+            if (world.Settings.Server is null) return null;
+            foreach (var seat in world.Players.Seats)
+                if (seat.Id > 0 && !seat.Away) return LedgerPublisher.Current();
+            return null;
+        }
     }
 
     sealed class LedgerCodec : ISnapshotExtraCodec<LedgerView>
