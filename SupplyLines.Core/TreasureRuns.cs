@@ -140,11 +140,11 @@ public sealed class TreasureRuns
     }
 
     bool CanSend(SupplyWorld world, Node n) =>
-        !n.Besieged && !n.IsPlayerBase && !n.Holder.Fauna && n.Kind == PlaceKind.Base && n.Holder.Faction.Length > 0
+        !n.Besieged && !n.IsPlayerBase && !n.Holder.Unpeopled && n.Kind == PlaceKind.Base && n.Holder.Faction.Length > 0
         && PurseShare * n.Treasury >= MinPurse && world.Roads!.Neighbors(n.Id).Count > 0 && CargoOf(world, n) is not null;
 
     static bool CanReceive(SupplyWorld world, Node from, Node v) =>
-        !ReferenceEquals(v, from) && !v.Besieged && !v.IsPlayerBase && !v.Holder.Fauna && v.Kind == PlaceKind.Base
+        !ReferenceEquals(v, from) && !v.Besieged && !v.IsPlayerBase && !v.Holder.Unpeopled && v.Kind == PlaceKind.Base
         && v.Holder.Faction.Length > 0 && world.CanPass(v.Id, from.Holder.Faction);
 
     double Spare(SupplyWorld world, Node n, Good g) => Math.Min(Cargo, n.Stock[(int)g] - KeepShare * world.Cap(n, g));

@@ -92,7 +92,7 @@ public sealed partial class SupplyLinesSystem
             string id = _siteNodeIds[site];
             if (id.Length == 0 || (only != null && id != only) || w.Find(id) is not { } n) continue;
             why = n.Kind is not (PlaceKind.Territory or PlaceKind.Resource) ? "a main town or a lair"
-                : n.Besieged ? "besieged" : n.Holder.Fauna || n.Holder.Faction.Length == 0 ? "held by nobody" : !ruins.Loaded(site) ? "not loaded" : "";
+                : n.Besieged ? "besieged" : n.Holder.Unpeopled || n.Holder.Faction.Length == 0 ? "held by nobody" : !ruins.Loaded(site) ? "not loaded" : "";
             if (why.Length > 0) continue;
             if (ruins.Break(site) is not { } key)
             {

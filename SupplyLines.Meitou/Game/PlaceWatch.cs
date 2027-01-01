@@ -95,7 +95,8 @@ public sealed class PlaceWatch
         ItemCatalog catalog,
         IReadOnlySet<string> fauna,
         IReadOnlyList<string> siteNodeIds,
-        Action<string>? log)
+        Action<string>? log,
+        FactionProfileResolver? profiles = null)
     {
         int count = 0;
         int n = Math.Min(data.Sites.Count, siteNodeIds.Count);
@@ -110,7 +111,7 @@ public sealed class PlaceWatch
             if (_seen.TryGetValue(nodeId, out var was) && was == now) continue;
 
             bool isFauna = holder != null && fauna.Contains(holder);
-            var profile = SupplyLore.ProfileOf(holder, isFauna);
+            var profile = profiles?.Resolve(holder, isFauna) ?? SupplyLore.ProfileOf(holder, isFauna);
             var (culture, _) = PlaceReader.CultureOf(data, catalog, s.Town, holder);
             if (CheckOne(world, nodeId, now, profile, culture, s.Record.Name, log)) count++;
         }
