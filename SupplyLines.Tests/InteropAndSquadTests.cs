@@ -172,7 +172,7 @@ public class InteropAndSquadTests
 
         FakeComposerApi.Received.Clear();
         var comp = new ComposerLink(() => typeof(FakeComposerApi));
-        comp.Forward(w, events, [new Vector2(1200, 1000)]);
+        comp.Forward(w, events, [new Vector2(1200, 1000)], 24.0);
         Assert.True(comp.Bound);
         Assert.Equal(ComposerLink.MaxPerStep, comp.Proposed);
         Assert.Equal(ComposerLink.MaxPerStep, comp.Go);

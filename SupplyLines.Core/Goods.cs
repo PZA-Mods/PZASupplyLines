@@ -27,8 +27,13 @@ public static class Goods
 public enum PlaceKind { Base, Resource, Territory, Lair }
 
 /// <summary>What a holder brings to a place: its bloc (the UC's takes in the Slave Traders and the Traders Guild), its food and arms factors,
-/// whether it works slaves, and whether it is fauna (fauna make nothing).</summary>
-public sealed record Profile(string Faction, string Bloc, double FoodMult = 1, double ArmsMult = 1, bool Slaver = false, bool Fauna = false);
+/// whether it works slaves, whether it is fauna (fauna make nothing), and whether it is an inert NotReal placeholder (inert places make,
+/// eat and trade nothing, like fauna).</summary>
+public sealed record Profile(string Faction, string Bloc, double FoodMult = 1, double ArmsMult = 1, bool Slaver = false, bool Fauna = false, bool Inert = false)
+{
+    /// <summary>Not a living people: fauna or an inert NotReal placeholder faction.</summary>
+    public bool Unpeopled => Fauna || Inert;
+}
 
 /// <summary>A trade culture, as far as eating goes: the food lines it won't eat (a line is out when the culture forbids more than half of its foods).</summary>
 public sealed record Culture

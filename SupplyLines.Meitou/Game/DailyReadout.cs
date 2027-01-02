@@ -11,7 +11,7 @@ public static class DailyReadout
         var shortPlaces = new List<(Node Node, double Shortage)>();
         foreach (var n in world.Nodes)
         {
-            if (n.Asleep || n.Kind == PlaceKind.Lair || n.Holder.Fauna || world.EatsPerDay(n) <= 0) continue;
+            if (n.Asleep || n.Kind == PlaceKind.Lair || n.Holder.Unpeopled || world.EatsPerDay(n) <= 0) continue;
             if (!n.IsPlayerBase && !n.HasWork && !PlaceBuilder.HasWork(world.Nodes, n.Holder)) continue;
             double sh = world.Shortage(n, "food");
             if (sh > 0.001) shortPlaces.Add((n, sh));

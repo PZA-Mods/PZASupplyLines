@@ -28,6 +28,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     SupplyWorld? _world;
     ItemCatalog? _catalog;
     HashSet<string>? _fauna;
+    FactionProfileResolver? _profiles;
     Dictionary<string, string> _names = new(StringComparer.Ordinal);
     string[] _siteNodeIds = [];
     readonly PlaceWatch _watch = new();
@@ -112,7 +113,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
 
         int steps = Math.Clamp((int)Math.Floor(hours - _lastHour), 1, MaxStepsPerTick);
         if (_catalog != null && _fauna != null)
-            if (_watch.PollSites(_world, data, _catalog, _fauna, _siteNodeIds, log) > 0) _replan = true;
+            if (_watch.PollSites(_world, data, _catalog, _fauna, _siteNodeIds, log, _profiles) > 0) _replan = true;
 
         if (settings.DustlifeLink)
         {
@@ -194,7 +195,8 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
     void TakeOver(PopulationData data, Node node, string holder, bool justTaken)
     {
         if (_world == null || _catalog == null || _fauna == null) return;
-        var profile = SupplyLore.ProfileOf(holder.Length == 0 ? null : holder, _fauna.Contains(holder));
+        bool isFauna = holder.Length > 0 && _fauna.Contains(holder);
+        var profile = _profiles?.Resolve(holder.Length == 0 ? null : holder, isFauna) ?? SupplyLore.ProfileOf(holder.Length == 0 ? null : holder, isFauna);
         var culture = node.Culture;
         int i = Array.IndexOf(_siteNodeIds, node.Id);
         if (holder.Length > 0 && i >= 0 && i < data.Sites.Count)
@@ -212,7 +214,7 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
         if (_world == null || _catalog == null) return;
         long t0 = Stopwatch.GetTimestamp();
         _fauna = PlaceReader.FaunaFactions(data);
-        var r = FoodReplan.Run(data, _catalog, _fauna, _world, _refugees, Reach, _readCache);
+        var r = FoodReplan.Run(data, _catalog, _fauna, _world, _refugees, Reach, _readCache, _profiles);
         log($"towns changed hands: food planned again, {r.Changed} place(s) make something else; {r.FedTowns} places fed by {r.Sources} suppliers, {r.CutOff} near one but with no road"
             + (r.OnlyAfterReload > 0 ? $"; {r.OnlyAfterReload} place(s) join at the next load" : "") + $" ({Stopwatch.GetElapsedTime(t0).TotalMilliseconds:0.0} ms)");
     }
@@ -327,7 +329,8 @@ public sealed partial class SupplyLinesSystem(PopulationData data, PopulationSys
             _readCache = new PlaceReader.ReadCache();
             _catalog = ItemCatalog.FromDatabase(data.Db);
             _fauna = PlaceReader.FaunaFactions(data);
-            var (specs, names) = PlaceReader.Read(data, _catalog, _readCache);
+            _profiles = FactionProfileResolver.For(data);
+            var (specs, names) = PlaceReader.Read(data, _catalog, _readCache, _profiles);
             _names = names;
             _siteNodeIds = new string[data.Sites.Count];
             for (int i = 0; i < data.Sites.Count; i++)

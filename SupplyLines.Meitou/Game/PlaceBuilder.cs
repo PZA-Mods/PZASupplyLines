@@ -30,7 +30,8 @@ public sealed record PlaceSpec(
     bool MakesContraband,
     double X = 0,
     double Z = 0,
-    bool Taken = false);   // 0.16.0: the game has put another version of the town in its place (a new holder)
+    bool Taken = false,   // 0.16.0: the game has put another version of the town in its place (a new holder)
+    Profile? HolderProfile = null);   // from FactionProfileResolver; null: legacy SupplyLore.ProfileOf fallback for pure fixtures
 
 /// <summary>
 /// Converts <see cref="PlaceSpec"/>s into core <see cref="Node"/>s by design section 2's rules (pure, no engine dependency).
@@ -76,7 +77,7 @@ public static class PlaceBuilder
             bool hasOwner = !string.IsNullOrEmpty(s.HolderFaction);
             if (KindOf(s.TownType, hasOwner, s.HolderIsFauna) is not var (kind, weight)) continue;
 
-            var profile = SupplyLore.ProfileOf(s.HolderFaction, s.HolderIsFauna);
+            var profile = s.HolderProfile ?? SupplyLore.ProfileOf(s.HolderFaction, s.HolderIsFauna);
             var culture = s.Culture ?? ItemCatalog.DefaultCulture;
             var node = new Node(id, kind, profile, culture)
             {
@@ -86,7 +87,7 @@ public static class PlaceBuilder
                 Z = double.IsFinite(s.Z) ? s.Z : 0,
             };
 
-            if (hasOwner && !profile.Fauna && kind != PlaceKind.Lair)
+            if (hasOwner && !profile.Unpeopled && kind != PlaceKind.Lair)
             {
                 // Food (0.9.1, the 12-04 food-balance fix): a farming place grows FarmNeedMult x its own need a day (at least design section
                 // 2's flat rate), split over the lines its farms grow; a place with a food shop and no farm restocks ShopNeedMult x its need
@@ -128,7 +129,7 @@ public static class PlaceBuilder
             }
 
             nodes.Add(node);
-            if (!node.HasWork && (s.TownType == (int)TownType.Ruins || profile.Fauna)) quiet.Add((node, s.Taken));
+            if (!node.HasWork && (s.TownType == (int)TownType.Ruins || profile.Unpeopled)) quiet.Add((node, s.Taken));
         }
         // 0.16.0: labs, libraries, robot garrisons and beast towers sleep (Node.Workless). Not raider camps: they live on what they carry home.
         foreach (var (node, taken) in quiet) node.Workless = !(taken && HasWork(nodes, node.Holder));
@@ -165,7 +166,7 @@ public static class PlaceBuilder
 
     /// <summary>0.16.0: the holder runs a working place somewhere, so a ruin it takes joins its economy.</summary>
     public static bool HasWork(IEnumerable<Node> nodes, Profile holder) =>
-        !holder.Fauna && !string.IsNullOrEmpty(holder.Faction) && nodes.Any(n => n.Holder.Faction == holder.Faction && n.HasWork);
+        !holder.Unpeopled && !string.IsNullOrEmpty(holder.Faction) && nodes.Any(n => n.Holder.Faction == holder.Faction && n.HasWork);
 
     /// <summary>Points of the region pass, counted so a run can show it fired.</summary>
     public static int LastFedTowns, LastSources, LastMarketFactions, LastCutOff;
@@ -360,10 +361,12 @@ public static class PlaceReader
     }
 
     /// <summary>Reads every placed town in <paramref name="data"/> into <see cref="PlaceSpec"/>s and returns a name lookup by node id.</summary>
-    public static (List<PlaceSpec> Specs, Dictionary<string, string> Names) Read(PopulationData data, ItemCatalog catalog, ReadCache? cache = null)
+    public static (List<PlaceSpec> Specs, Dictionary<string, string> Names) Read(PopulationData data, ItemCatalog catalog, ReadCache? cache = null,
+        FactionProfileResolver? profiles = null)
     {
         cache ??= new ReadCache();
         var fauna = FaunaFactions(data);
+        profiles ??= FactionProfileResolver.For(data);
         var specs = new List<PlaceSpec>(data.Sites.Count);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -402,6 +405,7 @@ public static class PlaceReader
             if (string.IsNullOrWhiteSpace(site.InstanceId)) continue;
             string? holder = HolderOf(data, site);
             bool isFauna = holder != null && fauna.Contains(holder);
+            var profile = profiles.Resolve(holder, isFauna);
             var (culture, contrabandIllegal) = CultureOf(data, catalog, site.Town, holder);
             if (!isFauna && AllResidentsNonEating(data, site, cache))
                 culture = culture with { Id = culture.Id + "+noneat", NoEat = NoFoodLines };
@@ -487,7 +491,8 @@ public static class PlaceReader
                 makesContraband,
                 site.Position.X,
                 site.Position.Z,
-                site.Replacement != null));
+                site.Replacement != null,
+                profile));
         }
 
         return (specs, names);

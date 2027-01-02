@@ -88,7 +88,7 @@ public sealed class RuinRebuilder
             _lastSurveyHour = world.Hours;
             foreach (var n in world.Nodes)
             {
-                if (n.Holder.Fauna || n.Kind == PlaceKind.Lair || string.IsNullOrEmpty(n.Holder.Faction)) continue;
+                if (n.Holder.Unpeopled || n.Kind == PlaceKind.Lair || string.IsNullOrEmpty(n.Holder.Faction)) continue;
                 if (n.Counted != null || n.Kind is not (PlaceKind.Territory or PlaceKind.Resource)) continue;   // 0.18.0: never from the player's boxes
                 int left = Count(world, host, n);
                 n.RepairMaterials = left > 0 ? cost : 0;
@@ -99,7 +99,7 @@ public sealed class RuinRebuilder
 
         foreach (var n in world.Nodes)
         {
-            if (n.Besieged || n.Holder.Fauna || n.Kind == PlaceKind.Lair || string.IsNullOrEmpty(n.Holder.Faction)) continue;
+            if (n.Besieged || n.Holder.Unpeopled || n.Kind == PlaceKind.Lair || string.IsNullOrEmpty(n.Holder.Faction)) continue;
             if (n.Counted != null || n.Kind is not (PlaceKind.Territory or PlaceKind.Resource)) continue;   // 0.18.0: never from the player's boxes
             if (n.Stock[(int)Good.Materials] < cost) continue;
             if (Count(world, host, n) <= 0) continue;

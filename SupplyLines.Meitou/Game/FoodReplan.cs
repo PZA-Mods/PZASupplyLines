@@ -15,24 +15,29 @@ public static class FoodReplan
 {
     /// <summary>Plans again from the game's towns as they are now, with the holders Supply Lines follows (Dustlife's war) in place of the game's.</summary>
     public static ReplanResult Run(PopulationData data, ItemCatalog catalog, IReadOnlySet<string> fauna, SupplyWorld world, Refugees? refugees,
-        Func<List<Node>, Func<Node, Node, bool>>? reach, PlaceReader.ReadCache? cache = null)
+        Func<List<Node>, Func<Node, Node, bool>>? reach, PlaceReader.ReadCache? cache = null, FactionProfileResolver? profiles = null)
     {
-        var specs = WithHolders(PlaceReader.Read(data, catalog, cache).Specs, world, fauna.Contains);
+        profiles ??= FactionProfileResolver.For(data);
+        var specs = WithHolders(PlaceReader.Read(data, catalog, cache, profiles).Specs, world, fauna.Contains, profiles);
         return Apply(world, PlaceBuilder.BuildNodes(specs, world.Cfg, reach), refugees);
     }
 
     /// <summary>The specs, with <paramref name="world"/>'s holder and culture where it follows another holder than the game's.</summary>
-    public static List<PlaceSpec> WithHolders(IEnumerable<PlaceSpec> specs, SupplyWorld world, Func<string, bool> isFauna)
+    public static List<PlaceSpec> WithHolders(IEnumerable<PlaceSpec> specs, SupplyWorld world, Func<string, bool> isFauna,
+        FactionProfileResolver? profiles = null)
     {
         var list = new List<PlaceSpec>();
         foreach (var s in specs)
         {
             string ours = world.Find($"town:{s.InstanceId}") is { } n ? n.Holder.Faction ?? "" : s.HolderFaction ?? "";
             if (string.Equals(ours, s.HolderFaction ?? "", StringComparison.Ordinal)) { list.Add(s); continue; }
+            string? holder = ours.Length == 0 ? null : ours;
+            bool fauna = holder != null && isFauna(holder);
             list.Add(s with
             {
-                HolderFaction = ours.Length == 0 ? null : ours,
-                HolderIsFauna = ours.Length > 0 && isFauna(ours),
+                HolderFaction = holder,
+                HolderIsFauna = fauna,
+                HolderProfile = profiles?.Resolve(holder, fauna) ?? SupplyLore.ProfileOf(holder, fauna),
                 Culture = world.Find($"town:{s.InstanceId}")!.Culture,
                 Taken = true,
             });

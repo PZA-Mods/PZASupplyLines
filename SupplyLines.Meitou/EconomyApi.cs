@@ -208,7 +208,7 @@ public static class EconomyApi
     {
         if (s_world is not { } w) return [];
         var names = s_names;
-        return [.. w.Nodes.Where(n => n.Culture.PriceList.Count > 0 && !n.Holder.Fauna && PZA.SupplyLines.Prosperity.Counts(n))
+        return [.. w.Nodes.Where(n => n.Culture.PriceList.Count > 0 && !n.Holder.Unpeopled && PZA.SupplyLines.Prosperity.Counts(n))
             .GroupBy(n => n.Culture.Id, StringComparer.Ordinal)
             .Select(g => (g.OrderByDescending(n => n.Residents).ThenBy(n => n.Id, StringComparer.Ordinal)
                 .Select(n => names != null && names.TryGetValue(n.Id, out var l) ? l : n.Id).Distinct().ToList(), g.First().Culture.PriceList))];
